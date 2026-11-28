@@ -43,19 +43,29 @@ _CONTINUATION = re.compile(
     r"^(?:New M-?PESA balance|M-?PESA balance|Transaction cost|Amount you can transact|Pay with M-?PESA|"
     r"Download (?:the )?M-?PESA|Enquiries|Ref:|on \d|at \d|[a-z(,.])"
 )
+# The same, without "starts with a small letter": when the AI reads the paste,
+# a typed line like "gave Derrick 1,500 for fuel" is its own piece, not glued
+# to the line above. Only the known tails of an M-Pesa message still join.
+_MESSAGE_TAIL = re.compile(
+    r"^(?:New M-?PESA balance|M-?PESA balance|Transaction cost|Amount you can transact|Pay with M-?PESA|"
+    r"Download (?:the )?M-?PESA|Enquiries|Ref:|on \d|at \d)"
+)
 
 
-def split_messages(text):
+def split_messages(text, typed_lines_apart=False):
     """One string per message. Each line starts a new message unless it
     clearly continues the one above (see _CONTINUATION). This errs towards
     splitting on purpose: a wrongly split tail shows up as "Couldn't read",
     while a wrongly joined message would vanish inside the one above it.
     A WhatsApp prefix always starts a new message, and so does the start of
-    another M-Pesa or bank message inside one line."""
+    another M-Pesa or bank message inside one line. With typed_lines_apart
+    (the AI reads the rest), only an M-Pesa message's own tail joins the line
+    above (_MESSAGE_TAIL)."""
+    continues = _MESSAGE_TAIL if typed_lines_apart else _CONTINUATION
     blocks, current = [], []
     for line in (text or "").splitlines():
         without_prefix = _WHATSAPP_PREFIX.sub("", line, count=1).strip()
-        is_new = without_prefix != line.strip() or not current or not _CONTINUATION.match(without_prefix)
+        is_new = without_prefix != line.strip() or not current or not continues.match(without_prefix)
         if not without_prefix or is_new:
             if current:
                 blocks.append(" ".join(current))
@@ -255,15 +265,17 @@ def attach_detail(expense, line):
         expense["tax"] = taxes.pop()
 
 
-def read_messages(text, today):
+def read_messages(text, today, attach_details=True):
     """Every message in a paste, in order. The same code pasted twice in one
-    go is returned once, the second copy marked 'repeated'. Lines right
-    under a payment that aren't payments themselves (is_detail_line) become
-    that payment's details instead of "couldn't read" entries."""
+    go is returned once, the second copy marked 'repeated'. With
+    attach_details, lines right under a payment that aren't payments
+    themselves (is_detail_line) become that payment's details instead of
+    "couldn't read" entries; without it they are left for the AI to place."""
     results, seen = [], set()
-    for message in split_messages(text):
+    # Without the rules placing detail lines, the AI does: keep typed lines apart for it.
+    for message in split_messages(text, typed_lines_apart=not attach_details):
         previous = results[-1] if results else None
-        if previous and previous["status"] == "expense" and is_detail_line(message):
+        if attach_details and previous and previous["status"] == "expense" and is_detail_line(message):
             attach_detail(previous, message)
             continue
         result = read_message(message, today)
@@ -353,3 +365,27 @@ def read_cash_line(line):
 
 def read_cash_lines(text):
     return [read_cash_line(line) for line in (text or "").splitlines() if line.strip()]
+
+
+def read_paste(text, today, mode):
+    """The one "paste or type anything" box: (message items, cash items).
+    M-Pesa and bank messages are always read here, exactly.
+      "ai":     everything else is left as it is ('unrecognised') for the AI
+                to sort out (db/finance_ai.py).
+      "manual": no AI (switched off, out of credit, or both down). Lines
+                under a payment become its details, and any other line with
+                no code or date is read as a cash line ("fuel 2000"); what
+                still can't be read shows why."""
+    if mode == "ai":
+        return read_messages(text, today, attach_details=False), []
+    messages, cash = [], []
+    for item in read_messages(text, today, attach_details=True):
+        line = item["source_message"]
+        if item["status"] == "unrecognised" and is_detail_line(line):
+            as_cash = read_cash_line(line)
+            if as_cash["status"] == "expense":
+                cash.append(as_cash)
+                continue
+            item = dict(item, reason=as_cash["reason"])
+        messages.append(item)
+    return messages, cash

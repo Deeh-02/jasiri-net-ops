@@ -68,33 +68,24 @@
         <div class="page-header-row">
             <div>
                 <h1 class="page-title">Finance <span>Expenses</span></h1>
-                <p class="page-subtitle">Money out. Paste M-Pesa or bank messages, check them, save.</p>
+                <p class="page-subtitle">Money out. Paste or type what you paid, check it, save.</p>
             </div>
             <button type="button" id="fin-exp-add-open-btn" class="btn-primary" hidden>+ Add expenses</button>
         </div>
 
         <section class="fin-exp-card" id="fin-exp-add" hidden aria-labelledby="fin-exp-add-title">
             <h2 class="section-title" id="fin-exp-add-title">Add expenses</h2>
-            <p class="fin-exp-intro">Paste as many M-Pesa or bank messages as you like, straight from the phone or a WhatsApp forward. Amounts, codes and dates are read from the text by the app, never guessed, and nothing is saved until you've checked it. A message already saved is skipped.</p>
             <label class="fin-exp-field">
-                <span>Messages</span>
-                <textarea id="fin-exp-messages" rows="8" spellcheck="false" placeholder="QA1BC2DE3F Confirmed. Ksh1,946.00 sent to …"></textarea>
+                <span>Paste or type anything</span>
+                <textarea id="fin-exp-messages" rows="9" spellcheck="false"
+                    placeholder="UKJGX2EPDU Confirmed. Ksh6,728.00 sent to HOSTPINNACLE …&#10;Bulk SMS Sender ID KSh5,800.00&#10;gave Derrick 1,500 cash for fuel yesterday&#10;paid KPLC 2k token"></textarea>
             </label>
-            <div class="fin-exp-cash-row">
-                <label class="fin-exp-field fin-exp-cash-field">
-                    <span>Money paid in cash (not M-Pesa or bank), one per line</span>
-                    <textarea id="fin-exp-cash" rows="3" spellcheck="false" placeholder="fuel 2000&#10;connectors ksh 600"></textarea>
-                </label>
-                <label class="toolbar-field"><span>Cash date</span>
-                    <input type="date" class="control" id="fin-exp-cash-date">
-                </label>
-            </div>
-            <label class="fin-exp-field" id="fin-exp-note-field" hidden>
-                <span>Note for the AI suggestions (optional)</span>
-                <textarea id="fin-exp-note" rows="2" maxlength="500" placeholder="e.g. Servco is generator fuel for the Mwiki site"></textarea>
+            <p class="fin-exp-intro" id="fin-exp-box-hint"></p>
+            <label class="toolbar-field fin-exp-date-field"><span>Date for lines that don't say one</span>
+                <input type="date" class="control" id="fin-exp-cash-date">
             </label>
             <div class="fin-exp-actions">
-                <button type="button" class="btn-primary" id="fin-exp-read-btn">Read messages</button>
+                <button type="button" class="btn-primary" id="fin-exp-read-btn">Read it</button>
                 <button type="button" class="btn-secondary" id="fin-exp-add-cancel">Cancel</button>
             </div>
             <div class="form-msg" id="fin-exp-add-msg"></div>

@@ -53,17 +53,6 @@
     box-shadow: var(--ring);
 }
 
-.fin-exp-cash-row {
-    display: flex;
-    gap: 12px;
-    align-items: flex-start;
-    flex-wrap: wrap;
-}
-
-.fin-exp-cash-field {
-    flex: 1 1 320px;
-}
-
 .fin-exp-actions,
 .fin-exp-save-bar {
     display: flex;
@@ -455,4 +444,22 @@
 .fin-exp-rv-detach:hover {
     color: var(--danger);
     text-decoration: underline;
+}
+
+/* Add expenses: the date box sits under the one big box. */
+.fin-exp-date-field {
+    margin: 4px 0 12px;
+    max-width: 260px;
+}
+
+/* A question the AI asks about an expense it found (e.g. "How much?"). */
+.fin-exp-rv-question {
+    color: var(--warn);
+    padding-left: 7px;
+}
+
+.fin-exp-rv-answer {
+    max-width: 120px;
+    text-align: right;
+    border-color: var(--warn);
 }

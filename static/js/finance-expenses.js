@@ -313,7 +313,9 @@ async function loadAiSetting() {
     if (aiEnabled !== null) return;
     const res = await fetch("/finance/settings", { headers: authHeaders() }).catch(() => null);
     aiEnabled = !!(res && res.ok && (await res.json()).ai_enabled);
-    document.getElementById("fin-exp-note-field").hidden = !aiEnabled;
+    document.getElementById("fin-exp-box-hint").textContent = aiEnabled
+        ? "The AI reads it like an assistant would: messages, invoice lines, notes, or plain words like \"gave Derrick 1,500 cash for fuel yesterday\". Amounts and dates are checked against what you wrote; nothing is saved until you've checked it."
+        : "AI is off: M-Pesa and bank messages are read as they are, and other lines as cash, one per line, like \"fuel 2000\".";
 }
 
 function openAdd() {
@@ -330,43 +332,53 @@ function closeAdd() {
     review = null;
 }
 
+// Reads the box into a fresh review, in the given mode ("ai" or "manual"):
+// {review} or {error}.
+async function readIntoReview(text) {
+    const res = await fetch("/finance/expenses/read", {
+        method: "POST", headers: authHeaders({ "Content-Type": "application/json" }), body: JSON.stringify(text),
+    }).catch(() => null);
+    if (!res || !res.ok) return { error: await errorText(res, "Couldn't read that.") };
+    const data = await res.json();
+    categories = data.categories;
+    const fresh = { text, items: data.items, choices: {}, ai: null, expanded: new Set(),
+                    // Unread pieces the AI said describe a payment: piece key -> that payment's item key.
+                    attachedTo: {},
+                    // Unread pieces the AI left out, with why: piece key -> why.
+                    ignored: {} };
+    for (const item of data.items) {
+        if (item.status === "ready") {
+            fresh.choices[item.key] = { category_id: item.suggestion.category_id, kind: item.suggestion.kind,
+                                        payee: item.payee || "", remember: false, skip: false, suggested: item.suggestion };
+        } else if (item.status === "needs_category") {
+            // A person is paid for all sorts of work: a rule would give every
+            // later payment to them this one's category, so it starts off.
+            fresh.choices[item.key] = { category_id: null, kind: "operating", payee: item.payee || "",
+                                        remember: !item.is_person, skip: false };
+        }
+    }
+    return { review: fresh };
+}
+
 async function readPaste() {
     const text = {
         messages: document.getElementById("fin-exp-messages").value,
-        cash: document.getElementById("fin-exp-cash").value,
         cash_date: document.getElementById("fin-exp-cash-date").value || null,
+        mode: aiEnabled ? "ai" : "manual",
     };
-    if (!text.messages.trim() && !text.cash.trim()) {
-        showMessage("fin-exp-add-msg", "Paste at least one message or type a cash line.", true);
+    if (!text.messages.trim()) {
+        showMessage("fin-exp-add-msg", "Paste or type at least one expense.", true);
         return;
     }
     const button = document.getElementById("fin-exp-read-btn");
     button.disabled = true;
-    const res = await fetch("/finance/expenses/read", {
-        method: "POST", headers: authHeaders({ "Content-Type": "application/json" }), body: JSON.stringify(text),
-    }).catch(() => null);
+    const { review: fresh, error } = await readIntoReview(text);
     button.disabled = false;
-    if (!res || !res.ok) {
-        showMessage("fin-exp-add-msg", await errorText(res, "Couldn't read the messages."), true);
+    if (error) {
+        showMessage("fin-exp-add-msg", error, true);
         return;
     }
-    const data = await res.json();
-    categories = data.categories;
-    review = { text, note: document.getElementById("fin-exp-note").value, items: data.items, choices: {},
-               readings: {}, ai: null, expanded: new Set(),
-               // Unread pieces the AI said describe a payment: piece key -> that payment's item key.
-               attachedTo: {} };
-    for (const item of data.items) {
-        if (item.status === "ready") {
-            review.choices[item.key] = { category_id: item.suggestion.category_id, kind: item.suggestion.kind,
-                                         payee: item.payee || "", remember: false, skip: false, suggested: item.suggestion };
-        } else if (item.status === "needs_category") {
-            // A person is paid for all sorts of work: a rule would give every
-            // later payment to them this one's category, so it starts off.
-            review.choices[item.key] = { category_id: null, kind: "operating", payee: item.payee || "",
-                                         remember: !item.is_person, skip: false };
-        }
-    }
+    review = fresh;
     document.getElementById("fin-exp-add").hidden = true;
     document.getElementById("fin-exp-review").hidden = false;
     document.getElementById("fin-exp-save-msg").textContent = "";
@@ -374,29 +386,43 @@ async function readPaste() {
     requestSuggestions();
 }
 
+// No AI this time (no credit, both down): read the same text again with the
+// app's own rules, and say why.
+async function readManually(reason) {
+    const asked = review;
+    const { review: fresh, error } = await readIntoReview({ ...asked.text, mode: "manual" });
+    if (review !== asked) return;  // the user started another paste meanwhile
+    if (error) {
+        asked.ai = { state: "error", text: reason };
+        renderReview();
+        return;
+    }
+    review = fresh;
+    review.ai = { state: "manual", text: reason };
+    renderReview();
+}
+
 // ---- ✨ AI suggestions (only when switched on) ----
 
 // Worth asking for any payment to be saved (a category and title, or just a
-// title when a rule gave the category), and for messages the app couldn't read.
+// title when a rule gave the category), and for anything the app couldn't read.
 function hasAiWork() {
     return review.items.some(i => i.status === "needs_category" || i.status === "ready"
                                   || (i.status === "unrecognised" && i.key.startsWith("message-")));
 }
 
 async function requestSuggestions() {
-    if (!aiEnabled || !hasAiWork()) return;
+    if (review.text.mode !== "ai" || !hasAiWork()) return;
     const asked = review;
     asked.ai = { state: "asking" };
     renderReview();
     const res = await fetch("/finance/expenses/suggest", {
-        method: "POST", headers: authHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({ ...asked.text, note: asked.note }),
+        method: "POST", headers: authHeaders({ "Content-Type": "application/json" }), body: JSON.stringify(asked.text),
     }).catch(() => null);
     if (review !== asked) return;  // the user started another paste meanwhile
     const data = res && res.ok ? await res.json() : null;
     if (!data || data.error || !data.enabled) {
-        asked.ai = { state: "error", text: data?.error || "AI suggestions aren't available right now." };
-        renderReview();
+        readManually(data?.error || "AI suggestions aren't available right now.");
         return;
     }
     for (const item of asked.items) {
@@ -416,15 +442,24 @@ async function requestSuggestions() {
         const choice = asked.choices[key];
         if (choice && !choice.description) choice.description = title;
     }
-    for (const [key, reading] of Object.entries(data.readings || {})) {
-        asked.readings[key] = reading;
-        asked.choices[key] = { category_id: reading.category_id || null, kind: reading.kind || "operating",
-                               payee: reading.payee || "", description: reading.title || "", remember: false, skip: false,
-                               ai_suggested: !!reading.category_id,
-                               aiMark: reading.category_id ? { category_id: reading.category_id, kind: reading.kind, confident: true } : null,
-                               ai_reading: { amount_text: reading.amount_text, date_text: reading.date_text,
-                                             code: reading.code, payee: reading.payee } };
+    // Expenses the AI found in words: each becomes a row of its own. Its
+    // amount was checked against the paste by the server; one with no amount
+    // carries the AI's question instead.
+    const pieceText = keys => keys.map(k => asked.items.find(i => i.key === k)?.source_message || "").join("\n");
+    for (const found of data.found || []) {
+        asked.items.push({ key: found.key, status: "found", amount: found.amount, spent_on: found.spent_on,
+                           reference: found.reference, method: found.method, payee: found.payee,
+                           question: found.question, pieces: found.pieces, warnings: found.warnings || [],
+                           source_message: pieceText(found.pieces) });
+        asked.choices[found.key] = {
+            category_id: found.category_id || null, kind: found.kind || "operating", payee: found.payee || "",
+            description: found.title || "", remember: false, skip: false, ai_suggested: !!found.category_id,
+            aiMark: found.category_id ? { category_id: found.category_id, kind: found.kind, confident: true } : null,
+            found: { pieces: found.pieces, amount_text: found.amount_text, date_text: found.date_text,
+                     code: found.code, method: found.method },
+        };
     }
+    asked.ignored = data.ignored || {};
     asked.ai = { state: "done", source: data.source, claudeFailure: data.claude_failure };
     renderReview();
 }
@@ -461,7 +496,7 @@ async function askAgain(groupKey) {
     renderReview();
     const res = await fetch("/finance/expenses/suggest", {
         method: "POST", headers: authHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({ ...asked.text, note: asked.note, what_for: typedWhatFor(), only: groupKey }),
+        body: JSON.stringify({ ...asked.text, what_for: typedWhatFor(), only: groupKey }),
     }).catch(() => null);
     if (review !== asked) return;
     const data = res && res.ok ? await res.json() : null;
@@ -484,15 +519,25 @@ async function askAgain(groupKey) {
 function aiStatusHtml() {
     const ai = review.ai;
     if (!ai) return "";
-    if (ai.state === "asking") return `<p class="fin-exp-ai-status" role="status">${SPARKLE} Suggesting categories…</p>`;
+    if (ai.state === "asking") return `<p class="fin-exp-ai-status" role="status">${SPARKLE} Reading it…</p>`;
     if (ai.state === "error") return `<p class="fin-exp-ai-status">${esc(ai.text)} Pick categories yourself.</p>`;
+    if (ai.state === "manual") return `<p class="fin-exp-ai-status">${esc(ai.text)} Read by the app's own rules instead: pick categories yourself. Lines under a payment were taken as its invoice lines: check any "more lines" (⋯), and what's under Not saved.</p>`;
     if (ai.source === "DeepSeek") return `<p class="fin-exp-ai-status">${SPARKLE} Suggested by DeepSeek: Claude couldn't answer (${esc(ai.claudeFailure)}).</p>`;
     return "";
 }
 
-// What a review item is worth: its own amount, or the AI's checked reading.
+// What a review item is worth (0 while an amount the AI asked for is unanswered).
 function amountOf(item) {
-    return Number(item.amount ?? review.readings[item.key]?.amount ?? 0);
+    return Number(item.amount ?? 0);
+}
+
+// The amount typed in answer to the AI's question, for the screen only: the
+// server reads it again itself (finance_ai.read_amount) when saving.
+function typedAmount(text) {
+    const found = /^(?:ksh|kes)?\.?\s?(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)(\s?k)?(?:\s?\/=)?$/i.exec((text || "").trim());
+    if (!found) return null;
+    const value = Number(found[1].replace(/,/g, ""));
+    return found[2] ? value * 1000 : value;
 }
 
 // Payments to the same business are grouped so each is categorised once.
@@ -515,15 +560,13 @@ function payeeName(item) {
 }
 
 // The review table's rows, rebuilt on every render; a row's index is how its
-// inputs find it (data-row). New payees first, then messages the AI read,
-// then the ones a saved rule already filled.
+// inputs find it (data-row). New payees first, then expenses the AI found in
+// words, then the ones a saved rule already filled.
 let reviewRows = [];
 
 function buildRows() {
     const rows = needsGroups().map(([groupKey, items]) => ({ id: groupKey, items, needsCategory: true }));
-    for (const item of review.items) {
-        if (item.status === "unrecognised" && review.readings[item.key]) rows.push({ id: item.key, items: [item], aiRead: true });
-    }
+    for (const item of review.items.filter(i => i.status === "found")) rows.push({ id: item.key, items: [item], found: true });
     for (const item of review.items.filter(i => i.status === "ready")) rows.push({ id: item.key, items: [item] });
     return rows;
 }
@@ -535,8 +578,7 @@ function kindOptions(kind) {
 
 // One payment as a line: day, amount, code, fee.
 function paymentLine(item) {
-    const reading = review.readings[item.key];
-    const code = item.reference || reading?.reference;
+    const code = item.reference;
     return `${esc(dayLabel(countsOn(item)))} · ${money(amountOf(item))}` +
            (code ? ` · <span class="fin-exp-code">${esc(code)}</span>` : "") +
            (item.fee ? ` <span class="muted">+ fee ${money(item.fee)}</span>` : "");
@@ -557,15 +599,20 @@ function reviewRowHtml(row, index) {
     const isGuess = choice.ai_suggested && choice.aiMark && !choice.aiMark.confident;
     const sparkle = choice.ai_suggested ? `<span class="fin-exp-rv-sparkle" title="${esc(choice.aiMark?.why ? "Suggested: " + choice.aiMark.why : "Suggested by AI")}">${SPARKLE}</span>` : "";
     const open = review.expanded.has(row.id);
+    // Lines that went with this payment: under it in the paste, or placed by the AI.
+    const extraLines = row.items.reduce((sum, i) => sum + (i.details || []).length, 0) + attachedPieces(row).length;
     return `
         <tr data-row="${index}" class="${choice.skip ? "is-skipped" : ""}">
             <td class="fin-exp-rv-date ${warnings.length ? "is-warn" : ""}" ${warnings.length ? `title="${esc(warnings.join(" "))}"` : ""}>${esc(shortDay(countsOn(first), { day: "numeric", month: "short" }))}</td>
             <td><input type="text" class="fin-exp-rv-input" data-field="description" maxlength="300" value="${esc(choice.description || "")}"
                 placeholder="${esc(first.method === "cash" ? first.description : "Title, e.g. 5 Nokia routers")}" aria-label="Title">
-                ${attachedPieces(row).length ? `<div class="cell-sub fin-exp-rv-attached">${SPARKLE} ${attachedPieces(row).length} more line${attachedPieces(row).length === 1 ? "" : "s"} from the paste (⋯)</div>` : ""}</td>
+                ${extraLines ? `<div class="cell-sub fin-exp-rv-attached">${attachedPieces(row).length ? SPARKLE + " " : ""}${extraLines} more line${extraLines === 1 ? "" : "s"} from the paste (⋯)</div>` : ""}
+                ${first.question ? `<div class="cell-sub fin-exp-rv-question">${SPARKLE} ${esc(first.question)}</div>` : ""}</td>
             <td><input type="text" class="fin-exp-rv-input" data-field="payee" maxlength="120" value="${esc(choice.payee)}"
                 placeholder="${esc(first.method === "cash" ? "Cash" : payeeName(first))}" aria-label="Who was paid"></td>
-            <td class="num">${row.aiRead ? `<span class="fin-exp-rv-sparkle" title="Read by AI: check it against the message (⋯)">${SPARKLE}</span>` : ""}${money(total)}${row.items.length > 1 ? `<div class="cell-sub">${row.items.length} payments</div>` : ""}${tax ? `<div class="cell-sub">incl. tax ${money(tax)}</div>` : ""}</td>
+            <td class="num">${first.question
+                ? `<input type="text" class="fin-exp-rv-input fin-exp-rv-answer" data-field="answer" maxlength="60" value="${esc(choice.found?.answer || "")}" placeholder="How much?" aria-label="Amount">`
+                : `${row.found ? `<span class="fin-exp-rv-sparkle" title="Found by AI in what you wrote: check it (⋯)">${SPARKLE}</span>` : ""}${money(total)}`}${row.items.length > 1 ? `<div class="cell-sub">${row.items.length} payments</div>` : ""}${tax ? `<div class="cell-sub">incl. tax ${money(tax)}</div>` : ""}</td>
             <td><div class="fin-exp-rv-category ${isGuess ? "is-guess" : ""} ${choice.category_id ? "" : "is-missing"}">${sparkle}
                 <select data-field="category_id" aria-label="Category">${categoryOptions(choice.category_id, { placeholder: !choice.category_id })}</select></div>
                 ${choice.kind === "capital" ? `<div class="cell-sub">Capital</div>` : ""}</td>
@@ -590,7 +637,7 @@ function reviewDetailHtml(row, choice) {
             <button type="button" class="fin-exp-rv-detach" data-detach="${esc(p.key)}">not part of this</button></div>`).join(""));
     }
     for (const warning of row.items.flatMap(i => i.warnings || [])) parts.push(`<p class="fin-exp-warn">${esc(warning)}</p>`);
-    if (row.aiRead) parts.push(`<p>Read by AI from this message. Check the amount, date and code:</p><pre class="fin-exp-ai-source">${esc(first.source_message)}</pre>`);
+    if (row.found) parts.push(`<p>Found by AI in what you wrote. Check the amount and day:</p><pre class="fin-exp-ai-source">${esc(first.source_message)}</pre>`);
     parts.push(`<div class="fin-exp-rv-settings">
         <label>Type <select class="control" data-field="kind">${kindOptions(choice.kind)}</select></label>
         ${first.rule_keys?.length ? `<label class="checkbox-row"><input type="checkbox" data-field="remember" ${choice.remember ? "checked" : ""}> Remember this payee's category</label>` : ""}
@@ -603,7 +650,9 @@ function renderReview() {
     const items = review.items;
     reviewRows = buildRows();
     const duplicates = items.filter(i => i.status === "duplicate");
-    const notSaved = items.filter(i => NOT_SAVED_LABEL[i.status] && !review.readings[i.key] && !review.attachedTo[i.key]);
+    // Pieces the AI placed (on a payment, or in an expense it found) are not "not saved".
+    const usedPieces = new Set(items.filter(i => i.status === "found").flatMap(i => i.pieces));
+    const notSaved = items.filter(i => NOT_SAVED_LABEL[i.status] && !review.attachedTo[i.key] && !usedPieces.has(i.key));
     const parts = [aiStatusHtml()];
 
     if (reviewRows.length) {
@@ -626,7 +675,9 @@ function renderReview() {
         parts.push(`<h3 class="fin-exp-sub">Not saved <span class="muted">· ${notSaved.length}</span></h3>`);
         parts.push(notSaved.map(i => `
             <div class="fin-exp-raw">
-                <div class="fin-exp-raw-why">${esc(NOT_SAVED_LABEL[i.status])}${i.reason ? `: ${esc(i.reason)}` : ""}</div>
+                <div class="fin-exp-raw-why">${review.ignored[i.key] ? `Left out: ${esc(review.ignored[i.key])}`
+                    : review.ai?.state === "done" && i.status === "unrecognised" ? "The AI found no expense here"
+                    : `${esc(NOT_SAVED_LABEL[i.status])}${i.reason ? `: ${esc(i.reason)}` : ""}`}</div>
                 <pre>${esc(i.source_message)}</pre>
             </div>`).join(""));
     }
@@ -642,16 +693,16 @@ function chosenToSave() {
     for (const item of review.items) {
         const choice = review.choices[item.key];
         if (!choice || choice.skip) continue;
-        if (!choice.category_id) { missing.push(item); continue; }
+        if (!choice.category_id || item.amount == null) { missing.push(item); continue; }
         toSave.push(item);
     }
     return { toSave, missing };
 }
 
-// The day an item will count on: the message's own date, the AI's checked
-// reading of it, or the cash date for cash lines.
+// The day an item will count on: the message's own date, the day the AI read
+// from the words (checked by the server), or the date box for the rest.
 function countsOn(item) {
-    return item.spent_on || review.readings[item.key]?.spent_on || review.text.cash_date || today();
+    return item.spent_on || review.text.cash_date || today();
 }
 
 // The months the chosen items will count in, oldest first.
@@ -665,7 +716,7 @@ function renderSaveSummary() {
     const fees = toSave.reduce((sum, i) => sum + Number(i.fee || 0), 0);
     let text = toSave.length ? `Save ${toSave.length} expense${toSave.length === 1 ? "" : "s"} · ${money(total)}` : "Nothing chosen to save yet";
     if (fees) text += ` (+ ${money(fees)} fees)`;
-    if (missing.length) text += ` · ${missing.length} still need a category`;
+    if (missing.length) text += ` · ${missing.length} still need${missing.length === 1 ? "s" : ""} a category or amount`;
     // Each expense counts in the month its money left, from the message's
     // date. Said here, and flagged when it isn't the month on screen, so a
     // message from another month is never a surprise after saving.
@@ -683,6 +734,15 @@ function onReviewChange(e) {
     const row = reviewRows[Number(holder.dataset.row)];
     const value = e.target.type === "checkbox" ? e.target.checked
         : field === "category_id" ? (Number(e.target.value) || null) : e.target.value;
+    // An amount typed in answer to the AI's question: it becomes part of the
+    // text the server checks the expense against.
+    if (field === "answer") {
+        const item = row.items[0], choice = review.choices[item.key];
+        Object.assign(choice.found, { answer: value, amount_text: String(value).trim() });
+        item.amount = typedAmount(value);
+        renderSaveSummary();
+        return;
+    }
     for (const item of row.items) {
         const choice = review.choices[item.key];
         choice[field] = value;
@@ -729,7 +789,7 @@ async function saveReview() {
         choices[item.key] = { category_id: c.category_id, kind: c.kind, payee: c.payee || "", remember: !!c.remember, skip: false,
                               ai_suggested: !!c.ai_suggested };
         if (c.description) choices[item.key].description = c.description;
-        if (c.ai_reading) choices[item.key].ai_reading = c.ai_reading;
+        if (c.found) choices[item.key].found = c.found;
         const attached = Object.keys(review.attachedTo).filter(k => review.attachedTo[k] === item.key);
         if (attached.length) choices[item.key].attached = attached;
     }
@@ -754,8 +814,6 @@ async function saveReview() {
     if (result.skipped_references.length) text += ` ${result.skipped_references.length} had just been saved by someone else and were skipped.`;
     if (result.rules_saved) text += ` ${result.rules_saved} payee${result.rules_saved === 1 ? "" : "s"} remembered.`;
     document.getElementById("fin-exp-messages").value = "";
-    document.getElementById("fin-exp-cash").value = "";
-    document.getElementById("fin-exp-note").value = "";
     closeAdd();
     showMessage("fin-exp-page-msg", text, false);
     const target = `finance-expenses/${newest}`;

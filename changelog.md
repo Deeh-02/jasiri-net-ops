@@ -55,6 +55,20 @@ Started 2026-11-15 at the owner's request, after Phase 6 was merged to `main`.
   total), or neither. Detail is shown on that payment's row ("✨ 5 more lines from the paste")
   with a "not part of this" link per line, instead of under "Not saved". On save the server adds
   the lines to the payment itself, and reads any tax in them with its own pattern.
+- **One box, read by the AI like an assistant** (owner: "act as an agent and get what we're
+  saying"). Add expenses is now a single "paste or type anything" box plus a date for lines that
+  don't say one; the separate cash and note boxes are gone. The app still reads M-Pesa and bank
+  messages exactly. Everything else goes to the AI, which finds expenses told in plain words
+  ("gave Derrick 1,500 cash for fuel yesterday, paid KPLC 2k token"), attaches invoice lines and
+  notes to their payment, leaves out what isn't an expense (saying why), and asks when an amount
+  is missing ("How much did you pay the fundi?", answered on the row). Safety rails: every
+  amount, code and day must be written in the paste (or the owner's answer) and is read by the
+  app itself ("2k" = 2,000, "yesterday"/"jana"/"Monday" turned into a date by the app), checked
+  when the answer arrives and again on save; a small bare number is flagged as maybe a count.
+- **No AI, no problem: manual mode.** When the AI is switched off, or Claude and DeepSeek both
+  fail (no credit, down), the same box is read by the app's own rules: lines under a payment are
+  its invoice lines, other lines are cash lines ("fuel 2000"), and the screen says why the AI
+  isn't there and to check any "more lines" on a row.
 - Data fixed by hand the same day: expense UI9GX5KLMF (KSh 2,000, Derrick Weru) moved from
   11 Sep to 9 Nov 2026 at the owner's request, and the "Derrick Weru → Power & solar" rule
   deleted. Both are in `finance_audit_log`. No migration.

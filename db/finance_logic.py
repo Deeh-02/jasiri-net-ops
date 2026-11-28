@@ -131,7 +131,9 @@ def build_rows_to_save(review, choices, categories, cash_date):
         _check_choice(item["key"], choice, active_category_ids)
         kind = choice.get("kind", "operating")
         description = (choice.get("description") or "").strip() or item.get("description")
-        spent_on = cash_date if item["method"] == "cash" else item["spent_on"]
+        # A day read from the paste wins (a message's date, or "yesterday" in
+        # words the AI found); a cash line with none counts on the cash date.
+        spent_on = item.get("spent_on") or cash_date
         rows.append({
             "reference": item.get("reference"),
             "spent_on": spent_on,

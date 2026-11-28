@@ -11,7 +11,7 @@ from decimal import Decimal
 from unittest import mock
 
 from db import claude, deepseek, finance_ai, finance_logic
-from db.finance_messages import read_cash_lines, read_messages
+from db.finance_messages import read_cash_lines, read_messages, read_paste
 from routers import finance as api
 
 TODAY = date(2026, 11, 15)
@@ -33,8 +33,11 @@ ODD = ("Payment of KES 2,350.00 to SAMPLE HARDWARE LTD ref QZ9XY8WV7U on 03-11-2
        "Call 0700000005. Available balance KES 12,000.00.")
 
 
-def review(messages, cash=""):
-    return finance_logic.build_review(read_messages(messages, TODAY), read_cash_lines(cash), {}, set(), CATEGORIES)
+def review(messages, cash="", mode="ai"):
+    """The review of a paste as the page gets it, in "ai" mode unless said:
+    everything the app can't read is left for the AI."""
+    message_items, cash_items = read_paste(messages, TODAY, mode)
+    return finance_logic.build_review(message_items, cash_items + read_cash_lines(cash), {}, set(), CATEGORIES)
 
 
 class WhatIsSent(unittest.TestCase):
@@ -93,7 +96,7 @@ class WhatIsSent(unittest.TestCase):
         payload, ids = finance_ai.build_request(items, "", CATEGORIES, what_for={"QA1BC2DE6J": "5 Nokia routers"},
                                                 only="QA1BC2DE6J")
         self.assertEqual([p["what_for"] for p in payload["payees"]], ["5 Nokia routers"])
-        self.assertEqual(payload["messages"], [])
+        self.assertEqual(payload["pieces"], [])
         self.assertEqual(ids, {"p1": "QA1BC2DE6J"})
 
     def test_rule_filled_payments_are_sent_for_a_title_with_their_category(self):
@@ -110,11 +113,11 @@ class WhatIsSent(unittest.TestCase):
 
     def test_invoice_lines_go_with_the_payment_without_numbers(self):
         paste = f"{PAYBILL_CODE_ACCOUNT}\nBulk SMS units KSh400.00 call 0712345678\n16% VAT KSh 64.00"
-        payload, _ = self.payload(paste)
+        payload, _ = finance_ai.build_request(review(paste, mode="manual"), "", CATEGORIES)
         self.assertEqual(payload["payees"][0]["details"][0], "Bulk SMS units KSh400.00 call [number removed]")
 
     def test_the_first_invoice_line_is_the_title_when_nothing_else_is(self):
-        items = review(f"{SEND}\nBike chain and sprocket")
+        items = review(f"{SEND}\nBike chain and sprocket", mode="manual")
         rows, _ = finance_logic.build_rows_to_save(items, {"QA1BC2DE6J": {"category_id": 4}}, CATEGORIES, TODAY)
         self.assertEqual(rows[0]["description"], "Bike chain and sprocket")
         self.assertIsNone(rows[0]["tax"])
@@ -128,13 +131,13 @@ class WhatIsSent(unittest.TestCase):
         self.assertIsNone(payload["payees"][0]["account"])
         self.assertNotIn("254700000001", json.dumps(payload))
 
-    def test_unread_messages_go_without_phones_or_balances(self):
+    def test_unread_pieces_go_without_phones_or_balances(self):
         payload, ids = self.payload(ODD)
-        text = payload["messages"][0]["text"]
+        text = payload["pieces"][0]["text"]
         self.assertNotIn("0700000005", text)
         self.assertNotIn("12,000", text)
         self.assertIn("2,350.00", text)
-        self.assertEqual(ids["m1"], "message-0")
+        self.assertEqual(ids["f1"], "message-0")
 
     def test_the_note_is_sent_without_phone_numbers(self):
         payload, _ = self.payload(TILL, note="Servco is fuel, call 0712345678 if unsure")
@@ -189,19 +192,27 @@ class WhatIsAcceptedBack(unittest.TestCase):
     def test_unknown_ids_are_ignored(self):
         self.assertEqual(self.parse({"payees": [{"id": "p7", "category": "Other"}]})["payees"], {})
 
-    def test_a_reading_carries_a_listed_category_only(self):
-        result = self.parse({"messages": [{"id": "m1", "amount_text": "2,350.00", "date_text": "03-11-2026",
-                                           "code": "QZ9XY8WV7U", "category": "Network equipment", "kind": "capital",
-                                           "description": "Hardware supplies"}]})
-        self.assertEqual((result["readings"]["message-0"]["category_id"], result["readings"]["message-0"]["kind"]), (4, "capital"))
-        self.assertEqual(result["readings"]["message-0"]["title"], "Hardware supplies")
-        result = self.parse({"messages": [{"id": "m1", "amount_text": "2,350.00", "date_text": "03-11-2026",
-                                           "code": "QZ9XY8WV7U", "category": "Hardware stuff"}]})
-        self.assertIsNone(result["readings"]["message-0"]["category_id"])
+    def test_a_found_expense_keeps_its_quotes_and_a_listed_category_only(self):
+        ids = {"f1": "message-0", "f2": "message-1"}
+        reply = {"found": [{"pieces": ["f1", "f2", "f9"], "amount_text": "1,500", "date_text": "yesterday",
+                            "code": None, "method": "cash", "payee": "Derrick", "description": "Motorbike fuel",
+                            "category": "Transport & fuel", "kind": "operating", "question": None},
+                           {"pieces": ["f2"], "amount_text": None, "category": "Made up", "question": "How much?"},
+                           {"pieces": ["f7"], "amount_text": "100"}]}
+        found = finance_ai.parse_reply(json.dumps(reply), ids, CATEGORIES)["found"]
+        self.assertEqual(len(found), 2)
+        self.assertEqual((found[0]["pieces"], found[0]["amount_text"], found[0]["category_id"], found[0]["title"]),
+                         (["message-0", "message-1"], "1,500", 1, "Motorbike fuel"))
+        self.assertEqual((found[1]["category_id"], found[1]["question"]), (None, "How much?"))
 
-    def test_a_reading_missing_a_part_is_dropped(self):
-        result = self.parse({"messages": [{"id": "m1", "amount_text": "2,350.00", "date_text": None, "code": "QZ9XY8WV7U"}]})
-        self.assertEqual(result["readings"], {})
+    def test_attach_and_ignore_point_at_known_pieces_and_payments_only(self):
+        ids = {"p1": "SAMPLE BILLING|SMSTOPUP", "t1": "QA1BC2DE4G", "f1": "message-0", "f2": "message-2", "f3": "message-3"}
+        reply = {"attach": [{"piece": "f1", "to": "p1"}, {"piece": "f2", "to": "t1"}, {"piece": "f3", "to": "p9"},
+                            {"piece": "f9", "to": "p1"}],
+                 "ignore": [{"piece": "f3", "why": "A greeting"}]}
+        result = finance_ai.parse_reply(json.dumps(reply), ids, CATEGORIES)
+        self.assertEqual(result["attachments"], {"message-0": "SAMPLE BILLING|SMSTOPUP", "message-2": "QA1BC2DE4G"})
+        self.assertEqual(result["ignored"], {"message-3": "A greeting"})
 
     def test_text_that_is_not_json_is_a_bad_reply(self):
         with self.assertRaises(finance_ai.BadReply):
@@ -212,70 +223,88 @@ class WhatIsAcceptedBack(unittest.TestCase):
         self.assertEqual(result["payees"], {})
 
 
-class CheckingAReading(unittest.TestCase):
-    GOOD = {"amount_text": "2,350.00", "date_text": "03-11-2026", "code": "QZ9XY8WV7U", "payee": "SAMPLE HARDWARE LTD"}
+class CheckingWhatTheAIFound(unittest.TestCase):
+    """Every figure the AI found must be the owner's own words, read by the app."""
+    TODAY = date(2026, 11, 28)   # a Saturday
+    TEXT = "gave Derrick 1,500 cash for fuel yesterday, paid KPLC 2k token on Monday"
 
-    def check(self, **changes):
-        return finance_ai.verify_reading(ODD, dict(self.GOOD, **changes), TODAY)
+    def check(self, **found):
+        return finance_ai.verify_found(dict({"amount_text": "1,500"}, **found), self.TEXT, self.TODAY, date(2026, 11, 20))
 
-    def test_a_reading_that_is_all_in_the_message_is_accepted(self):
-        draft, why = self.check()
-        self.assertIsNone(why)
-        self.assertEqual((draft["amount"], draft["spent_on"], draft["reference"]),
-                         (Decimal("2350.00"), date(2026, 11, 3), "QZ9XY8WV7U"))
-        self.assertTrue(draft["ai_read"])
+    def test_an_amount_written_in_the_text_is_read_by_the_app(self):
+        self.assertEqual(self.check()[0]["amount"], Decimal("1500"))
+        self.assertEqual(self.check(amount_text="2k")[0]["amount"], Decimal("2000"))
 
-    def test_an_amount_not_in_the_message_is_refused(self):
-        self.assertIsNone(self.check(amount_text="2,530.00")[0])
+    def test_an_amount_not_written_is_refused(self):
+        # "2" is only there as part of "2k": never KSh 2.
+        for quote in ("1,600", "1500", "2000", "500", "2"):
+            self.assertIsNone(self.check(amount_text=quote)[0], quote)
 
-    def test_the_balance_is_in_the_message_but_part_of_a_number_is_not(self):
-        # "350.00" is inside "2,350.00": not a number on its own.
-        self.assertIsNone(self.check(amount_text="350.00")[0])
+    def test_a_small_bare_number_is_kept_with_a_warning(self):
+        draft, _ = finance_ai.verify_found({"amount_text": "5"}, "5 Nokia routers", self.TODAY, self.TODAY)
+        self.assertEqual(draft["amount"], Decimal("5"))
+        self.assertIn("count", draft["warnings"][0])
 
-    def test_a_worked_out_amount_is_refused(self):
-        self.assertIsNone(self.check(amount_text="2350")[0])
+    def test_days_in_words_are_turned_into_dates_by_the_app(self):
+        self.assertEqual(self.check(date_text="yesterday")[0]["spent_on"], date(2026, 11, 27))
+        self.assertEqual(self.check(date_text="Monday")[0]["spent_on"], date(2026, 11, 23))
+        self.assertIsNone(self.check(date_text="Tuesday")[0])            # not in the text
+        self.assertEqual(self.check()[0]["spent_on"], date(2026, 11, 20))  # none said: the box's day
 
-    def test_a_code_not_in_the_message_is_refused(self):
-        self.assertIsNone(self.check(code="QZ9XY8WV7X")[0])
+    def test_day_words_the_app_reads(self):
+        today = self.TODAY
+        for words, expected in (("today", today), ("leo", today), ("jana", date(2026, 11, 27)),
+                                ("juzi", date(2026, 11, 26)), ("last friday", date(2026, 11, 27)),
+                                ("Saturday", today), ("jumatatu", date(2026, 11, 23)), ("5 Nov", date(2026, 11, 5)),
+                                ("5/12", date(2025, 12, 5)), ("19/11/26", date(2026, 11, 19))):
+            self.assertEqual(finance_ai.resolve_day(words, today), expected, words)
+        self.assertIsNone(finance_ai.resolve_day("sometime", today))
 
-    def test_a_date_not_in_the_message_is_refused(self):
-        self.assertIsNone(self.check(date_text="2026-11-03")[0])
+    def test_amount_forms_the_app_reads(self):
+        for text, expected in (("1,500", 1500), ("KSh 400", 400), ("ksh400", 400), ("1500/=", 1500), ("2.5k", 2500)):
+            self.assertEqual(finance_ai.read_amount(text), Decimal(expected), text)
+        self.assertIsNone(finance_ai.read_amount("about 2 thousand"))
 
-    def test_a_future_date_is_refused(self):
-        draft, _ = finance_ai.verify_reading(ODD.replace("03-11-2026", "03-12-2026"),
-                                             dict(self.GOOD, date_text="03-12-2026"), TODAY)
-        self.assertIsNone(draft)
+    def test_a_code_must_be_in_the_text(self):
+        draft, _ = finance_ai.verify_found({"amount_text": "2,350.00", "code": "QZ9XY8WV7U"}, ODD, TODAY, TODAY)
+        self.assertEqual((draft["reference"], draft["method"]), ("QZ9XY8WV7U", "mpesa"))
+        self.assertIsNone(finance_ai.verify_found({"amount_text": "2,350.00", "code": "QZ9XY8WV7X"}, ODD, TODAY, TODAY)[0])
 
-    def test_date_forms_the_code_reads(self):
-        for text, expected in (("5/11/26", date(2026, 11, 5)), ("05/11/2026", date(2026, 11, 5)),
-                               ("5.11.2026", date(2026, 11, 5)), ("2026-11-05", date(2026, 11, 5)),
-                               ("5 Nov 2026", date(2026, 11, 5)), ("5-Nov-26", date(2026, 11, 5))):
-            self.assertEqual(finance_ai.read_date_text(text), expected, text)
-        self.assertIsNone(finance_ai.read_date_text("31/02/2026"))
+    def test_a_future_day_is_refused(self):
+        self.assertIsNone(finance_ai.verify_found({"amount_text": "100", "date_text": "30/11/2026"},
+                                                  "paid 100 on 30/11/2026", self.TODAY, self.TODAY)[0])
 
     def test_a_phone_number_is_taken_out_of_the_payee(self):
-        draft, _ = self.check(payee="JANE DOE 0700000002")
-        self.assertEqual(draft["payee"], "JANE DOE")
+        self.assertEqual(self.check(payee="Derrick 0700000002")[0]["payee"], "Derrick")
 
 
-class SavingAReading(unittest.TestCase):
-    def test_a_checked_reading_is_saved_with_its_own_amount_and_the_sparkle(self):
-        items = review(ODD)
-        key = items[0]["key"]
-        reading = {"amount_text": "2,350.00", "date_text": "03-11-2026", "code": "QZ9XY8WV7U", "payee": None}
-        choices = {key: {"category_id": 4, "ai_reading": reading}}
-        updated, problems = finance_ai.apply_readings(items, choices, TODAY)
+class SavingWhatTheAIFound(unittest.TestCase):
+    PASTE = "gave Derrick 1,500 cash for fuel yesterday\nFare to Mwiki"
+
+    def test_a_found_expense_is_checked_again_and_saved_on_its_day(self):
+        items = review(self.PASTE)
+        choices = {"found-1": {"category_id": 1, "found": {"pieces": ["message-0"], "amount_text": "1,500",
+                                                            "date_text": "yesterday", "method": "cash"}}}
+        updated, problems = finance_ai.apply_found(items, choices, TODAY, TODAY)
         self.assertEqual(problems, {})
         rows, rules = finance_logic.build_rows_to_save(updated, choices, CATEGORIES, TODAY)
-        self.assertEqual((rows[0]["amount"], rows[0]["reference"], rows[0]["ai_suggested"]), (Decimal("2350.00"), "QZ9XY8WV7U", True))
+        self.assertEqual((rows[0]["amount"], rows[0]["spent_on"], rows[0]["method"], rows[0]["ai_suggested"]),
+                         (Decimal("1500"), date(2026, 11, 14), "cash", True))
         self.assertEqual(rules, {})
 
-    def test_a_forged_reading_is_refused_on_save(self):
-        items = review(ODD)
-        choices = {items[0]["key"]: {"category_id": 4, "ai_reading": {
-            "amount_text": "9,999.00", "date_text": "03-11-2026", "code": "QZ9XY8WV7U"}}}
-        _, problems = finance_ai.apply_readings(items, choices, TODAY)
-        self.assertIn(items[0]["key"], problems)
+    def test_the_owners_answer_counts_as_their_own_words(self):
+        items = review(self.PASTE)
+        found = {"pieces": ["message-1"], "amount_text": "300", "answer": "300"}
+        updated, problems = finance_ai.apply_found(items, {"found-1": {"category_id": 1, "found": found}}, TODAY, TODAY)
+        self.assertEqual(problems, {})
+        self.assertEqual(updated[-1]["amount"], Decimal("300"))
+
+    def test_a_forged_amount_or_piece_is_refused_on_save(self):
+        items = review(self.PASTE)
+        for found in ({"pieces": ["message-0"], "amount_text": "9,999"},
+                      {"pieces": ["message-7"], "amount_text": "1,500"}):
+            _, problems = finance_ai.apply_found(items, {"found-1": {"category_id": 1, "found": found}}, TODAY, TODAY)
+            self.assertIn("found-1", problems)
 
     def test_a_kept_ai_category_is_marked(self):
         items = review(TILL)
@@ -286,8 +315,9 @@ class SavingAReading(unittest.TestCase):
 class TheCall(unittest.TestCase):
     TILL_REPLY = {"payees": [{"id": "p1", "category": "Transport & fuel", "kind": "operating", "description": "Generator fuel",
                               "why": "fuel station", "confident": True}],
-                  "messages": [{"id": "m1", "amount_text": "2,350.00", "date_text": "03-11-2026", "code": "QZ9XY8WV7U",
-                                "payee": None}]}
+                  "found": [{"pieces": ["f1"], "amount_text": "2,350.00", "date_text": "03-11-2026", "code": "QZ9XY8WV7U",
+                             "method": None, "payee": None, "description": "Hardware", "category": "Network equipment",
+                             "kind": "operating", "question": None}]}
 
     def setUp(self):
         keys = mock.patch.object(finance_ai.claude, "is_configured", return_value=True)
@@ -296,17 +326,18 @@ class TheCall(unittest.TestCase):
         self.addCleanup(keys.stop)
         self.addCleanup(deepseek_key.stop)
 
-    def test_claude_answers_and_only_checked_readings_come_back(self):
+    def test_claude_answers_and_only_checked_finds_come_back(self):
         items = review(f"{TILL}\n{ODD}")
         with mock.patch.object(finance_ai.claude, "ask_json", return_value=json.dumps(self.TILL_REPLY)) as ask, \
              mock.patch.object(finance_ai.deepseek, "chat") as chat:
-            result = finance_ai.suggest(items, "fuel is for the generator", CATEGORIES, TODAY)
+            result = finance_ai.suggest(items, "", CATEGORIES, TODAY)
         self.assertEqual(ask.call_count, 1)
         chat.assert_not_called()
         self.assertEqual(result["source"], "Claude")
         self.assertIsNone(result["claude_failure"])
         self.assertEqual(result["payees"]["SAMPLE PETROLEUM LIMITED"]["description"], "Generator fuel")
-        self.assertEqual(result["readings"]["message-1"]["amount"], Decimal("2350.00"))
+        self.assertEqual((result["found"][0]["key"], result["found"][0]["amount"], result["found"][0]["reference"]),
+                         ("found-1", Decimal("2350.00"), "QZ9XY8WV7U"))
 
     def test_deepseek_answers_when_claude_fails(self):
         with mock.patch.object(finance_ai.claude, "ask_json", side_effect=claude.ClaudeError("timeout")), \
@@ -337,11 +368,12 @@ class TheCall(unittest.TestCase):
         self.assertIn("Claude failed (it declined)", str(raised.exception))
         self.assertIn("DeepSeek failed (the key or the account's credit needs checking)", str(raised.exception))
 
-    def test_a_reading_that_fails_the_check_is_left_out(self):
-        reply = {"payees": [], "messages": [{"id": "m1", "amount_text": "2,400.00", "date_text": "03-11-2026",
-                                             "code": "QZ9XY8WV7U", "payee": None}]}
+    def test_a_find_that_fails_the_check_is_left_out_but_a_question_stays(self):
+        reply = {"found": [{"pieces": ["f1"], "amount_text": "2,400.00", "date_text": "03-11-2026"},
+                           {"pieces": ["f1"], "amount_text": None, "question": "How much was it?"}]}
         with mock.patch.object(finance_ai.claude, "ask_json", return_value=json.dumps(reply)):
-            self.assertEqual(finance_ai.suggest(review(ODD), "", CATEGORIES, TODAY)["readings"], {})
+            found = finance_ai.suggest(review(ODD), "", CATEGORIES, TODAY)["found"]
+        self.assertEqual([(f["key"], f["amount"], f["question"]) for f in found], [("found-1", None, "How much was it?")])
 
     def test_no_call_when_there_is_nothing_to_ask(self):
         # Already saved: nothing to categorise or title.
@@ -371,17 +403,8 @@ class PiecesThatBelongToAPayment(unittest.TestCase):
 
     def test_each_piece_says_which_payment_is_above_it(self):
         payload, ids = finance_ai.build_request(self.items(), "", CATEGORIES)
-        self.assertEqual([(m["text"], m["comes_after"]) for m in payload["messages"]],
+        self.assertEqual([(m["text"], m["comes_after"]) for m in payload["pieces"]],
                          [(self.NOTE_ABOVE, None), (self.DATED_LINE, "p1")])
-
-    def test_belongs_to_becomes_an_attachment_not_a_reading(self):
-        ids = {"p1": "SAMPLE BILLING|SMSTOPUP", "t1": "QA1BC2DE4G", "m1": "message-0", "m2": "message-2"}
-        reply = {"messages": [{"id": "m1", "belongs_to": "p1"}, {"id": "m2", "belongs_to": "t1", "amount_text": "400",
-                                                                 "date_text": "19/11/2026", "code": "QZ9XY8WV7U"},
-                              {"id": "m1", "belongs_to": "p9"}]}
-        result = finance_ai.parse_reply(json.dumps(reply), ids, CATEGORIES)
-        self.assertEqual(result["attachments"], {"message-0": "SAMPLE BILLING|SMSTOPUP", "message-2": "QA1BC2DE4G"})
-        self.assertEqual(result["readings"], {})
 
     def test_on_save_the_piece_is_kept_and_its_tax_read_by_the_app(self):
         items = self.items()

@@ -2278,6 +2278,25 @@ that row; on save `finance_ai.apply_attachments` adds the ones the user
 kept through the same `attach_detail`, so the tax is still read by the
 app's pattern, and only pieces the app couldn't read can be attached.
 
+**One box, AI first, manual when it can't** (2026-11-29). The page sends
+`mode`: "ai" when suggestions are on, else "manual"
+(`finance_messages.read_paste`). In "ai" mode the app reads only M-Pesa and
+bank messages, keeps typed lines apart (`split_messages(typed_lines_apart)`),
+and every other line is a piece for the AI. The AI's reply sorts every piece
+into `found` (expenses told in words, with the pieces they came from and
+quotes for amount, day and code, or a `question` when the amount is missing),
+`attach` (detail for a payment) or `ignore` (with why). `verify_found` holds
+it to the owner's words: the amount quote must be in the pieces and is read by
+`read_amount` ("2k" = 2,000; a plain "2" never matches inside "2k"), a day
+quote must be in them and is read by `resolve_day` (today/yesterday/leo/jana/
+juzi, weekdays in English and Swahili, dates with or without a year), else
+the date box's day. The check runs in `suggest` (finds that fail are dropped)
+and again in `apply_found` on save; an answer the owner types to a question is
+added to the text it is checked against. If /suggest fails, the page re-reads
+the same text in "manual" mode: lines under a payment become its details,
+other lines with no code or date are read as cash lines, and the banner says
+why.
+
 **The day an expense counts on** is the day the money left, read from the
 message (cash lines: the cash date, which starts in the month on screen).
 The review's save bar names the month(s) and flags one that isn't on screen.

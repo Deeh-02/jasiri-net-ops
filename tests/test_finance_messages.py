@@ -5,7 +5,7 @@ import unittest
 from datetime import date
 from decimal import Decimal
 
-from db.finance_messages import read_cash_line, read_message, read_messages, split_messages, payee_key
+from db.finance_messages import read_cash_line, read_message, read_messages, read_paste, split_messages, payee_key
 
 TODAY = date(2026, 11, 15)
 
@@ -178,6 +178,30 @@ class CashLines(unittest.TestCase):
         too_big = read_messages(f"{TILL}\nVAT KES 900", TODAY)[0]
         self.assertIsNone(too_big["tax"])
         self.assertIn("more than the amount", too_big["warnings"][0])
+
+    def test_one_box_in_ai_mode_leaves_everything_else_to_the_ai(self):
+        messages, cash = read_paste(f"{TILL}\nSub Total KSh500.00\nFuel 2000", TODAY, "ai")
+        self.assertEqual([m["status"] for m in messages], ["expense", "unrecognised", "unrecognised"])
+        self.assertEqual((messages[0]["details"], cash), ([], []))
+
+    def test_in_ai_mode_a_typed_line_is_not_glued_to_the_line_above(self):
+        messages, _ = read_paste("Sub Total KSh500.00\ngave Derrick 1,500 for fuel", TODAY, "ai")
+        self.assertEqual([m["source_message"] for m in messages], ["Sub Total KSh500.00", "gave Derrick 1,500 for fuel"])
+        # An M-Pesa message's own tail still joins it.
+        messages, _ = read_paste(f"{TILL}\nNew M-PESA balance is Ksh1,000.00.", TODAY, "ai")
+        self.assertEqual([m["status"] for m in messages], ["expense"])
+
+    def test_one_box_in_manual_mode_uses_the_rules(self):
+        paste = f"Hello there\n{TILL}\nSub Total KSh500.00\nFuel 2000"
+        messages, cash = read_paste(paste, TODAY, "manual")
+        # Lines under the till are its details (manual mode can't tell a cash
+        # line there from an invoice line); a loose line with no amount says
+        # how to write one.
+        self.assertEqual([m["status"] for m in messages], ["unrecognised", "expense"])
+        self.assertIn("fuel 2000", messages[0]["reason"])
+        self.assertEqual(messages[1]["details"], ["Sub Total KSh500.00", "Fuel 2000"])
+        messages, cash = read_paste("Fuel 2000\nParking ksh 50", TODAY, "manual")
+        self.assertEqual(([c["amount"] for c in cash], messages), ([Decimal("2000"), Decimal("50")], []))
 
     def test_a_small_lone_number_is_a_count_not_money(self):
         r = read_cash_line("5 Nokia routers")
