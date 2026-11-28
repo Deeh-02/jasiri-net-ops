@@ -104,6 +104,8 @@ class ExpenseEdit(BaseModel):
     description: str | None = Field(None, max_length=300)
     # The day it counts on. Left out: unchanged.
     spent_on: date | None = None
+    # The tax inside the amount. Left out: unchanged; sent empty: none.
+    tax: Decimal | None = Field(None, ge=0, max_digits=12, decimal_places=2)
 
 
 @router.patch("/finance/expenses/{expense_id}")
@@ -116,6 +118,12 @@ def edit_expense(expense_id: int, body: ExpenseEdit, current_user: dict = Depend
     changes = body.model_dump()
     if changes["spent_on"] is None:
         del changes["spent_on"]
+    if "tax" not in body.model_fields_set:
+        del changes["tax"]
+    elif body.tax is not None:
+        current = finance_expenses.get_expense(expense_id)
+        if current and body.tax > Decimal(current["amount"]):
+            raise HTTPException(status_code=400, detail="The tax can't be more than the amount paid")
     changes["description"] = (changes["description"] or "").strip() or None
     changes["payee"] = (changes["payee"] or "").strip() or None
     if not finance_expenses.update_expense(expense_id, changes, current_user["id"]):
@@ -161,6 +169,9 @@ class ExpenseChoice(BaseModel):
     remember: bool = False
     ai_suggested: bool = False
     ai_reading: AiReading | None = None
+    # Unread pieces of the paste the AI said describe this payment, kept by
+    # the user: added to it as details on save (finance_ai.apply_attachments).
+    attached: list[Annotated[str, Field(max_length=40)]] = Field(default_factory=list, max_length=20)
 
 
 class SuggestExpenses(PastedExpenses):
@@ -227,6 +238,7 @@ def save_expenses(body: SaveExpenses, current_user: dict = Depends(require_expen
     # exclude_unset: a payee the page didn't send means "use the message's",
     # one sent empty means "leave blank".
     choices = {key: choice.model_dump(exclude_unset=True) for key, choice in body.choices.items()}
+    finance_ai.apply_attachments(review, choices)
     review, problems = finance_ai.apply_readings(review, choices, now_eat().date())
     if problems:
         key, why = next(iter(problems.items()))

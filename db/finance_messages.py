@@ -210,17 +210,62 @@ def read_message(text, today):
             "rule_keys": rule_keys,
             "source_message": text,
             "warnings": warnings,
+            # Invoice lines or notes pasted under it (read_messages), and the
+            # tax one of them states.
+            "details": [],
+            "tax": None,
         }
 
     return {"status": "unrecognised", "source_message": text,
             "reason": "This doesn't look like an M-Pesa or bank payment message the app knows."}
 
 
+# A line pasted under a payment that isn't a payment itself: an invoice line
+# or a note ("Bulk SMS Sender ID KSh5,800.00", "16.00% Tax KSh928.00"). A
+# payment message always carries a transaction code (letters AND digits) or a
+# date; a detail line has neither.
+_CODE_LIKE = re.compile(r"\b(?=[A-Z0-9]*\d)(?=[A-Z0-9]*[A-Z])[A-Z0-9]{8,}\b")
+_DATE_LIKE = re.compile(r"\b\d{1,2}[/.\-]\d{1,2}[/.\-]\d{2,4}\b|\b\d{4}-\d{2}-\d{2}\b")
+# The tax on an invoice line: "16.00% Tax KSh928.00", "VAT KES 160".
+_TAX_LINE = re.compile(
+    r"\b(?:VAT|Tax)\b.*?(?:Ksh|KES)\s?(?P<tax>\d{1,3}(?:,\d{3})+(?:\.\d{2})?|\d+(?:\.\d{2})?)", re.IGNORECASE)
+
+
+def is_detail_line(text):
+    return not _CODE_LIKE.search(text) and not _DATE_LIKE.search(text)
+
+
+def attach_detail(expense, line):
+    """Adds an invoice line or note to the payment above it. It is kept with
+    the original message (saved with the expense) and, when it says Tax or
+    VAT, gives the expense its tax: only one such line, and never more than
+    the amount, or the user is warned and no tax is set. Also used on save for
+    a piece the AI said belongs to a payment (finance_ai.apply_attachments)."""
+    expense["details"].append(line)
+    expense["source_message"] = f"{expense['source_message']}\n{line}"
+    found = [_money(m["tax"]) for d in expense["details"] for m in _TAX_LINE.finditer(d)]
+    taxes = {t for t in found if t is not None and t > 0}
+    expense["tax"] = None
+    expense["warnings"] = [w for w in expense["warnings"] if not w.startswith("Tax:")]
+    if len(taxes) > 1:
+        expense["warnings"].append("Tax: more than one tax line under this message; type the tax in the edit box.")
+    elif taxes and max(taxes) > expense["amount"]:
+        expense["warnings"].append("Tax: the tax line is more than the amount paid, so it was left out.")
+    elif taxes:
+        expense["tax"] = taxes.pop()
+
+
 def read_messages(text, today):
     """Every message in a paste, in order. The same code pasted twice in one
-    go is returned once, the second copy marked 'repeated'."""
+    go is returned once, the second copy marked 'repeated'. Lines right
+    under a payment that aren't payments themselves (is_detail_line) become
+    that payment's details instead of "couldn't read" entries."""
     results, seen = [], set()
     for message in split_messages(text):
+        previous = results[-1] if results else None
+        if previous and previous["status"] == "expense" and is_detail_line(message):
+            attach_detail(previous, message)
+            continue
         result = read_message(message, today)
         reference = result.get("reference")
         if reference and reference in seen:

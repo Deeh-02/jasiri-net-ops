@@ -2263,6 +2263,21 @@ number or a name. Since 2026-11-28, by the owner's choice, people's names
 (Send Money, and their past payments) go to both Claude and DeepSeek; before
 that only business names did.
 
+**Invoice lines and tax.** `read_messages` attaches a line that follows a
+read payment and has neither a transaction code (letters and digits) nor a
+date (`is_detail_line`) to that payment as `details`, appended to its
+`source_message`, instead of returning it as unrecognised. A payment message
+always has one of those, so a second message is never swallowed. One Tax or
+VAT amount among the details, no more than the payment, becomes `tax`
+(`expenses.tax`, migration 0047): the share of `amount` that was tax, never
+added to it. The AI sees the details; with no title from it, the first
+detail line is the title. Pieces the rule can't place (a note above the message, a
+line with a date) go to the AI with `comes_after`, the payment above them;
+it may answer `belongs_to` a payee or titled row. The page shows them on
+that row; on save `finance_ai.apply_attachments` adds the ones the user
+kept through the same `attach_detail`, so the tax is still read by the
+app's pattern, and only pieces the app couldn't read can be attached.
+
 **The day an expense counts on** is the day the money left, read from the
 message (cash lines: the cash date, which starts in the month on screen).
 The review's save bar names the month(s) and flags one that isn't on screen.

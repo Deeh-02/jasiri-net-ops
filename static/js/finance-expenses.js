@@ -190,7 +190,7 @@ function shownRows() {
 function renderRows() {
     const tbody = document.getElementById("fin-exp-rows");
     const canManage = can("finance", "manage_expenses");
-    const cols = canManage ? 9 : 8;
+    const cols = canManage ? 10 : 9;
     const rows = shownRows(), live = rows.filter(r => !r.voided_at);
     const narrowed = listFilter.category || listFilter.day;
     document.getElementById("fin-exp-filters").innerHTML =
@@ -215,6 +215,7 @@ function renderRows() {
             <td class="muted">${esc(KIND_LABEL[r.kind] || r.kind)}</td>
             <td class="muted fin-exp-nowrap">${esc(METHOD_LABEL[r.method] || r.method || "—")}</td>
             <td class="muted fin-exp-code">${esc(r.reference || "—")}</td>
+            <td class="num fin-exp-nowrap ${r.tax ? "" : "muted"}">${r.tax ? money(r.tax) : "—"}</td>
             <td class="num fin-exp-nowrap">${money(r.amount)}</td>
             ${canManage ? `<td>${r.voided_at ? "" : `<button type="button" class="fin-exp-edit-btn" data-edit="${r.id}" title="Edit or void" aria-label="Edit or void">${editIconSvg()}</button>`}</td>` : ""}
         </tr>`).join("");
@@ -240,6 +241,8 @@ function openEdit(id) {
     document.getElementById("fin-exp-edit-kind").value = r.kind;
     document.getElementById("fin-exp-edit-segment").value = r.segment || "";
     document.getElementById("fin-exp-edit-description").value = r.description || "";
+    document.getElementById("fin-exp-edit-tax").value = r.tax ?? "";
+    document.getElementById("fin-exp-edit-tax").max = r.amount;
     const day = document.getElementById("fin-exp-edit-spent-on");
     day.value = r.spent_on;
     day.max = today();
@@ -266,6 +269,7 @@ async function saveEdit(e) {
         segment: document.getElementById("fin-exp-edit-segment").value || null,
         description: document.getElementById("fin-exp-edit-description").value,
         spent_on: document.getElementById("fin-exp-edit-spent-on").value || null,
+        tax: document.getElementById("fin-exp-edit-tax").value || null,
     };
     const res = await fetch(`/finance/expenses/${editingExpense.id}`, {
         method: "PATCH", headers: authHeaders({ "Content-Type": "application/json" }), body: JSON.stringify(body),
@@ -349,7 +353,9 @@ async function readPaste() {
     const data = await res.json();
     categories = data.categories;
     review = { text, note: document.getElementById("fin-exp-note").value, items: data.items, choices: {},
-               readings: {}, ai: null, expanded: new Set() };
+               readings: {}, ai: null, expanded: new Set(),
+               // Unread pieces the AI said describe a payment: piece key -> that payment's item key.
+               attachedTo: {} };
     for (const item of data.items) {
         if (item.status === "ready") {
             review.choices[item.key] = { category_id: item.suggestion.category_id, kind: item.suggestion.kind,
@@ -397,6 +403,13 @@ async function requestSuggestions() {
         const suggestion = item.status === "needs_category" ? data.payees[item.group_key] : null;
         const choice = asked.choices[item.key];
         if (suggestion && choice) applySuggestion(choice, suggestion);
+    }
+    // Pieces of the paste the AI says describe a payment (an invoice line, a
+    // note) go with that payment's row instead of "Not saved".
+    for (const [pieceKey, targetKey] of Object.entries(data.attachments || {})) {
+        const target = asked.items.find(i => (i.status === "needs_category" && i.group_key === targetKey)
+                                             || (i.status === "ready" && i.key === targetKey));
+        if (target) asked.attachedTo[pieceKey] = target.key;
     }
     // A title the user already typed always wins.
     for (const [key, title] of Object.entries(data.titles || {})) {
@@ -529,10 +542,17 @@ function paymentLine(item) {
            (item.fee ? ` <span class="muted">+ fee ${money(item.fee)}</span>` : "");
 }
 
+// The unread pieces the AI attached to one row's payments.
+function attachedPieces(row) {
+    const keys = new Set(row.items.map(i => i.key));
+    return review.items.filter(i => keys.has(review.attachedTo[i.key]));
+}
+
 function reviewRowHtml(row, index) {
     const first = row.items[0];
     const choice = review.choices[first.key];
     const total = row.items.reduce((sum, i) => sum + amountOf(i), 0);
+    const tax = row.items.reduce((sum, i) => sum + Number(i.tax || 0), 0);
     const warnings = row.items.flatMap(i => i.warnings || []);
     const isGuess = choice.ai_suggested && choice.aiMark && !choice.aiMark.confident;
     const sparkle = choice.ai_suggested ? `<span class="fin-exp-rv-sparkle" title="${esc(choice.aiMark?.why ? "Suggested: " + choice.aiMark.why : "Suggested by AI")}">${SPARKLE}</span>` : "";
@@ -541,10 +561,11 @@ function reviewRowHtml(row, index) {
         <tr data-row="${index}" class="${choice.skip ? "is-skipped" : ""}">
             <td class="fin-exp-rv-date ${warnings.length ? "is-warn" : ""}" ${warnings.length ? `title="${esc(warnings.join(" "))}"` : ""}>${esc(shortDay(countsOn(first), { day: "numeric", month: "short" }))}</td>
             <td><input type="text" class="fin-exp-rv-input" data-field="description" maxlength="300" value="${esc(choice.description || "")}"
-                placeholder="${esc(first.method === "cash" ? first.description : "Title, e.g. 5 Nokia routers")}" aria-label="Title"></td>
+                placeholder="${esc(first.method === "cash" ? first.description : "Title, e.g. 5 Nokia routers")}" aria-label="Title">
+                ${attachedPieces(row).length ? `<div class="cell-sub fin-exp-rv-attached">${SPARKLE} ${attachedPieces(row).length} more line${attachedPieces(row).length === 1 ? "" : "s"} from the paste (⋯)</div>` : ""}</td>
             <td><input type="text" class="fin-exp-rv-input" data-field="payee" maxlength="120" value="${esc(choice.payee)}"
                 placeholder="${esc(first.method === "cash" ? "Cash" : payeeName(first))}" aria-label="Who was paid"></td>
-            <td class="num">${row.aiRead ? `<span class="fin-exp-rv-sparkle" title="Read by AI: check it against the message (⋯)">${SPARKLE}</span>` : ""}${money(total)}${row.items.length > 1 ? `<div class="cell-sub">${row.items.length} payments</div>` : ""}</td>
+            <td class="num">${row.aiRead ? `<span class="fin-exp-rv-sparkle" title="Read by AI: check it against the message (⋯)">${SPARKLE}</span>` : ""}${money(total)}${row.items.length > 1 ? `<div class="cell-sub">${row.items.length} payments</div>` : ""}${tax ? `<div class="cell-sub">incl. tax ${money(tax)}</div>` : ""}</td>
             <td><div class="fin-exp-rv-category ${isGuess ? "is-guess" : ""} ${choice.category_id ? "" : "is-missing"}">${sparkle}
                 <select data-field="category_id" aria-label="Category">${categoryOptions(choice.category_id, { placeholder: !choice.category_id })}</select></div>
                 ${choice.kind === "capital" ? `<div class="cell-sub">Capital</div>` : ""}</td>
@@ -560,6 +581,14 @@ function reviewDetailHtml(row, choice) {
     const parts = [];
     if (choice.aiMark?.why) parts.push(`<p>${SPARKLE} ${choice.aiMark.confident ? "" : "Best guess. "}${esc(choice.aiMark.why)}</p>`);
     parts.push(`<p class="muted">${row.items.map(paymentLine).join("<br>")}</p>`);
+    const details = row.items.flatMap(i => i.details || []);
+    if (details.length) parts.push(`<pre class="fin-exp-ai-source">${esc(details.join("\n"))}</pre>`);
+    const pieces = attachedPieces(row);
+    if (pieces.length) {
+        parts.push(`<p>${SPARKLE} The AI says these lines from the paste belong to this payment (a tax line in them is read when you save):</p>`);
+        parts.push(pieces.map(p => `<div class="fin-exp-rv-piece"><pre class="fin-exp-ai-source">${esc(p.source_message)}</pre>
+            <button type="button" class="fin-exp-rv-detach" data-detach="${esc(p.key)}">not part of this</button></div>`).join(""));
+    }
     for (const warning of row.items.flatMap(i => i.warnings || [])) parts.push(`<p class="fin-exp-warn">${esc(warning)}</p>`);
     if (row.aiRead) parts.push(`<p>Read by AI from this message. Check the amount, date and code:</p><pre class="fin-exp-ai-source">${esc(first.source_message)}</pre>`);
     parts.push(`<div class="fin-exp-rv-settings">
@@ -574,7 +603,7 @@ function renderReview() {
     const items = review.items;
     reviewRows = buildRows();
     const duplicates = items.filter(i => i.status === "duplicate");
-    const notSaved = items.filter(i => NOT_SAVED_LABEL[i.status] && !review.readings[i.key]);
+    const notSaved = items.filter(i => NOT_SAVED_LABEL[i.status] && !review.readings[i.key] && !review.attachedTo[i.key]);
     const parts = [aiStatusHtml()];
 
     if (reviewRows.length) {
@@ -676,6 +705,13 @@ function onReviewChange(e) {
 }
 
 function toggleRowDetail(e) {
+    // "Not part of this": the piece goes back to Not saved.
+    const detach = e.target.closest("[data-detach]");
+    if (detach) {
+        delete review.attachedTo[detach.dataset.detach];
+        renderReview();
+        return;
+    }
     const button = e.target.closest("[data-more]");
     if (!button) return;
     const row = reviewRows[Number(button.closest("[data-row]").dataset.row)];
@@ -694,6 +730,8 @@ async function saveReview() {
                               ai_suggested: !!c.ai_suggested };
         if (c.description) choices[item.key].description = c.description;
         if (c.ai_reading) choices[item.key].ai_reading = c.ai_reading;
+        const attached = Object.keys(review.attachedTo).filter(k => review.attachedTo[k] === item.key);
+        if (attached.length) choices[item.key].attached = attached;
     }
     const button = document.getElementById("fin-exp-save-btn");
     button.disabled = true;

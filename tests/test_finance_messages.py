@@ -149,6 +149,36 @@ class CashLines(unittest.TestCase):
         self.assertEqual(read_cash_line("fuel")["status"], "unrecognised")
         self.assertEqual(read_cash_line("2000")["status"], "unrecognised")
 
+    def test_invoice_lines_under_a_payment_are_its_details_and_give_its_tax(self):
+        paste = ("QA1BC2DE3F Confirmed. Ksh6,728.00 sent to SAMPLE SMS for account 25000001 on 19/11/26 at 2:40 PM\n"
+                 "Bulk SMS Sender ID(Safaricom) KSh5,800.00 - SAMPLEWIFI\n"
+                 "Sub Total KSh5,800.00\n"
+                 "16.00% Tax KSh928.00")
+        results = read_messages(paste, TODAY)
+        self.assertEqual(len(results), 1)
+        r = results[0]
+        self.assertEqual((r["amount"], r["tax"]), (Decimal("6728.00"), Decimal("928.00")))
+        self.assertEqual(len(r["details"]), 3)
+        self.assertIn("16.00% Tax KSh928.00", r["source_message"])
+
+    def test_a_payment_message_under_a_payment_is_not_swallowed(self):
+        odd = "Payment of KES 2,350.00 to SAMPLE HARDWARE LTD ref QZ9XY8WV7U on 03-11-2026 successful."
+        results = read_messages(f"{TILL}\n{odd}", TODAY)
+        self.assertEqual([r["status"] for r in results], ["expense", "unrecognised"])
+        self.assertEqual(results[0]["details"], [])
+
+    def test_a_line_under_something_unreadable_stays_unreadable(self):
+        results = read_messages("Hello there\nSub Total KSh5,800.00", TODAY)
+        self.assertEqual([r["status"] for r in results], ["unrecognised", "unrecognised"])
+
+    def test_an_unusable_tax_line_warns_and_sets_no_tax(self):
+        two = read_messages(f"{TILL}\nVAT KES 50\nTax KES 60", TODAY)[0]
+        self.assertIsNone(two["tax"])
+        self.assertTrue(any(w.startswith("Tax:") for w in two["warnings"]))
+        too_big = read_messages(f"{TILL}\nVAT KES 900", TODAY)[0]
+        self.assertIsNone(too_big["tax"])
+        self.assertIn("more than the amount", too_big["warnings"][0])
+
     def test_a_small_lone_number_is_a_count_not_money(self):
         r = read_cash_line("5 Nokia routers")
         self.assertEqual(r["status"], "unrecognised")

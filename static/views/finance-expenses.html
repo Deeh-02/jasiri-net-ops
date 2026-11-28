@@ -26,6 +26,9 @@
                 <label class="fin-exp-label">Title
                     <input type="text" id="fin-exp-edit-description" placeholder="What was bought or paid for" maxlength="300">
                 </label>
+                <label class="fin-exp-label">Tax (VAT) included in the amount
+                    <input type="number" class="control" id="fin-exp-edit-tax" min="0" step="0.01" placeholder="None">
+                </label>
                 <label class="fin-exp-label">Counts on
                     <input type="date" class="control" id="fin-exp-edit-spent-on" required>
                     <strong class="fin-exp-day-words" id="fin-exp-edit-spent-on-words"></strong>
@@ -136,11 +139,12 @@
                         <th>Type</th>
                         <th>Method</th>
                         <th>Code</th>
+                        <th class="num">Tax</th>
                         <th class="num">Amount</th>
                         <th id="fin-exp-manage-th" hidden>Manage</th>
                     </tr>
                 </thead>
-                <tbody id="fin-exp-rows" data-skeleton="8"></tbody>
+                <tbody id="fin-exp-rows" data-skeleton="9"></tbody>
             </table>
         </div>
     </section>

@@ -42,6 +42,19 @@ Started 2026-11-15 at the owner's request, after Phase 6 was merged to `main`.
   column (the description) before the payee, and the review and edit box call it Title. The AI
   writes one for every row, including those a saved rule filled ("SMS top-up", "Motorbike fuel",
   "Nokia routers"); a title typed by hand always wins.
+- **Invoice lines and tax.** Lines pasted right under a payment message that aren't payments
+  themselves (an invoice: "Bulk SMS Sender ID KSh5,800.00", "16.00% Tax KSh928.00") become that
+  payment's details: kept with its message, shown behind ⋯, and used by the AI for the title and
+  category, instead of three "Couldn't read" entries. A Tax or VAT line sets the expense's new
+  **Tax** figure (part of the amount, never added to it; one tax line only, never above the
+  amount). The expense list has a Tax column; the edit box a Tax field. Migration 0047 (run
+  2026-11-29, before the deploy).
+- **The AI sorts out what the rules can't place.** Any piece of the paste the app couldn't read
+  goes to the AI with which payment sits above it. The AI says whether it is a payment (read as
+  before), detail about one of the payments (a note above it, an invoice line with a date, a
+  total), or neither. Detail is shown on that payment's row ("✨ 5 more lines from the paste")
+  with a "not part of this" link per line, instead of under "Not saved". On save the server adds
+  the lines to the payment itself, and reads any tax in them with its own pattern.
 - Data fixed by hand the same day: expense UI9GX5KLMF (KSh 2,000, Derrick Weru) moved from
   11 Sep to 9 Nov 2026 at the owner's request, and the "Derrick Weru → Power & solar" rule
   deleted. Both are in `finance_audit_log`. No migration.

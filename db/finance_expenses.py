@@ -77,7 +77,7 @@ def _audit(cur, user_id, entity, entity_id, action, before=None, after=None, rea
 
 
 _INSERT_COLUMNS = ("reference", "spent_on", "amount", "payee", "category_id", "kind", "segment",
-                   "description", "method", "source_message", "ai_suggested")
+                   "description", "method", "source_message", "ai_suggested", "tax")
 
 
 def save_expenses(rows, rules, user_id):
@@ -126,7 +126,7 @@ def save_expenses(rows, rules, user_id):
 _EXPENSE_SELECT = """
     SELECT e.id, e.reference, e.spent_on, e.amount, e.payee, e.category_id, c.name, c.grp,
            e.kind, e.segment, e.description, e.method, e.source_message, e.ai_suggested,
-           e.created_at, u.name, e.voided_at, e.void_reason
+           e.created_at, u.name, e.voided_at, e.void_reason, e.tax
     FROM expenses e
     JOIN expense_categories c ON c.id = e.category_id
     LEFT JOIN users u ON u.id = e.created_by
@@ -140,6 +140,7 @@ def _expense_dict(r):
         "kind": r[8], "segment": r[9], "description": r[10], "method": r[11],
         "source_message": r[12], "ai_suggested": r[13], "created_at": utc_iso(r[14]),
         "created_by": r[15], "voided_at": utc_iso(r[16]), "void_reason": r[17],
+        "tax": str(r[18]) if r[18] is not None else None,
     }
 
 
@@ -171,8 +172,9 @@ def get_expense(expense_id):
 # written or corrected because many messages carry no name (bank transfers).
 # The day it counts on can be moved (the owner asked, 2026-11-28: a payment
 # made in one month for another's work); the message keeps the real date and
-# the audit log the old one.
-EDITABLE_FIELDS = ("payee", "category_id", "kind", "segment", "description", "spent_on")
+# the audit log the old one. The tax inside the amount can be typed or
+# corrected (migration 0047).
+EDITABLE_FIELDS = ("payee", "category_id", "kind", "segment", "description", "spent_on", "tax")
 
 
 def update_expense(expense_id, changes, user_id):

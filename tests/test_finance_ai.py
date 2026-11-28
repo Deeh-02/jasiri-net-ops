@@ -108,6 +108,17 @@ class WhatIsSent(unittest.TestCase):
         payload, _ = finance_ai.build_request(items, "", CATEGORIES, only="QA1BC2DE6J")
         self.assertEqual(payload["titles"], [])
 
+    def test_invoice_lines_go_with_the_payment_without_numbers(self):
+        paste = f"{PAYBILL_CODE_ACCOUNT}\nBulk SMS units KSh400.00 call 0712345678\n16% VAT KSh 64.00"
+        payload, _ = self.payload(paste)
+        self.assertEqual(payload["payees"][0]["details"][0], "Bulk SMS units KSh400.00 call [number removed]")
+
+    def test_the_first_invoice_line_is_the_title_when_nothing_else_is(self):
+        items = review(f"{SEND}\nBike chain and sprocket")
+        rows, _ = finance_logic.build_rows_to_save(items, {"QA1BC2DE6J": {"category_id": 4}}, CATEGORIES, TODAY)
+        self.assertEqual(rows[0]["description"], "Bike chain and sprocket")
+        self.assertIsNone(rows[0]["tax"])
+
     def test_history_is_looked_up_for_named_payees_only(self):
         self.assertEqual(finance_ai.history_keys(review(f"{SEND}\n{BANK}\n{TILL}", cash="lunch 300")),
                          ["JANE DOE", "SAMPLE PETROLEUM LIMITED"])
@@ -349,6 +360,46 @@ class TheCall(unittest.TestCase):
         self.assertEqual(result["titles"], {"QA1BC2DE4G": "Motorbike fuel"})
 
 
+class PiecesThatBelongToAPayment(unittest.TestCase):
+    """The AI may say an unread piece of the paste describes a payment; the
+    app then attaches it and reads any tax itself."""
+    NOTE_ABOVE = "Routers for the Mwiki site"
+    DATED_LINE = "Invoice 19/11/2026 total KSh400 VAT KSh 64.00"
+
+    def items(self):
+        return review(f"{self.NOTE_ABOVE}\n{PAYBILL_CODE_ACCOUNT}\n{self.DATED_LINE}")
+
+    def test_each_piece_says_which_payment_is_above_it(self):
+        payload, ids = finance_ai.build_request(self.items(), "", CATEGORIES)
+        self.assertEqual([(m["text"], m["comes_after"]) for m in payload["messages"]],
+                         [(self.NOTE_ABOVE, None), (self.DATED_LINE, "p1")])
+
+    def test_belongs_to_becomes_an_attachment_not_a_reading(self):
+        ids = {"p1": "SAMPLE BILLING|SMSTOPUP", "t1": "QA1BC2DE4G", "m1": "message-0", "m2": "message-2"}
+        reply = {"messages": [{"id": "m1", "belongs_to": "p1"}, {"id": "m2", "belongs_to": "t1", "amount_text": "400",
+                                                                 "date_text": "19/11/2026", "code": "QZ9XY8WV7U"},
+                              {"id": "m1", "belongs_to": "p9"}]}
+        result = finance_ai.parse_reply(json.dumps(reply), ids, CATEGORIES)
+        self.assertEqual(result["attachments"], {"message-0": "SAMPLE BILLING|SMSTOPUP", "message-2": "QA1BC2DE4G"})
+        self.assertEqual(result["readings"], {})
+
+    def test_on_save_the_piece_is_kept_and_its_tax_read_by_the_app(self):
+        items = self.items()
+        payment = next(i for i in items if i["status"] == "needs_category")
+        attached = finance_ai.apply_attachments(items, {payment["key"]: {"attached": ["message-0", "message-2"]}})
+        self.assertEqual(attached, {"message-0", "message-2"})
+        self.assertEqual(payment["tax"], Decimal("64.00"))
+        self.assertIn(self.NOTE_ABOVE, payment["source_message"])
+        rows, _ = finance_logic.build_rows_to_save(items, {payment["key"]: {"category_id": 2}}, CATEGORIES, TODAY)
+        self.assertEqual((len(rows), rows[0]["tax"]), (1, Decimal("64.00")))
+
+    def test_only_unread_pieces_can_be_attached(self):
+        items = review(f"{TILL}\n{SEND}")
+        till, send = items
+        finance_ai.apply_attachments(items, {till["key"]: {"attached": [send["key"], "message-9"]}})
+        self.assertEqual(till["details"], [])
+
+
 class MaskedNumbers(unittest.TestCase):
     def test_a_masked_number_matches_however_many_stars(self):
         import re
@@ -427,6 +478,24 @@ class MovingTheDay(unittest.TestCase):
     def test_a_future_day_is_refused(self):
         with self.assertRaises(api.HTTPException) as raised:
             self.edit(spent_on=date(2026, 12, 1))
+        self.assertEqual(raised.exception.status_code, 400)
+
+    def edit_tax(self, tax):
+        body = api.ExpenseEdit(category_id=1, kind="operating", tax=tax)
+        with mock.patch.object(api, "_categories", return_value=CATEGORIES), \
+             mock.patch.object(api.finance_expenses, "update_expense", return_value=True) as update, \
+             mock.patch.object(api.finance_expenses, "get_expense", return_value={"amount": "6728.00"}):
+            api.edit_expense(7, body, current_user=self.ADMIN)
+        return update.call_args.args[1]
+
+    def test_a_tax_is_saved_cleared_or_left_alone(self):
+        self.assertEqual(self.edit_tax("928.00")["tax"], Decimal("928.00"))
+        self.assertIsNone(self.edit_tax(None)["tax"])
+        self.assertNotIn("tax", self.edit())
+
+    def test_a_tax_above_the_amount_is_refused(self):
+        with self.assertRaises(api.HTTPException) as raised:
+            self.edit_tax("7000")
         self.assertEqual(raised.exception.status_code, 400)
 
     def test_the_day_is_editable_but_amount_and_code_are_not(self):

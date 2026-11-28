@@ -39,7 +39,7 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 
 from db import claude, deepseek
-from db.finance_messages import account_history_key, payee_key
+from db.finance_messages import account_history_key, attach_detail, payee_key
 
 log = logging.getLogger(__name__)
 
@@ -98,7 +98,8 @@ They show this business's habits (what counts as "Network equipment" rather than
 gives no name), the message "type" (paybill, till, merchant_receipt, send_money, \
 bank_transfer, airtime or cash), "is_person" (a private person, not a business), the \
 "payments" (amount in KSh and date), "what_for" (the owner's own words about this payment, \
-when given: it outranks everything else) and "history": how earlier payments to this same \
+when given: it outranks everything else), "details" (invoice lines or a note pasted under \
+the payment message: the next best clue) and "history": how earlier payments to this same \
 payee (or, for a bank transfer, to the same masked number) were categorised, most used \
 first, with some of their descriptions and who the owner said was paid ("known_as"). \
 For each, give:
@@ -114,13 +115,19 @@ nothing hints at it;
 A person paid for many kinds of work (history spread over several categories) with \
 nothing in the note about this payment: pick the likeliest from the history and the \
 amount, and give false.
-- "messages": payment messages the app couldn't read. For each that is clearly money \
-PAID OUT, copy from the message exactly as written: "amount_text" (the amount paid, \
+- "messages": pieces of the paste the app couldn't read, each with "comes_after": the id \
+of the payment just above it in the paste (a payee "p…" or title "t…" id), or null. A \
+piece is one of three things. (1) Extra detail about one of the payments (an invoice \
+line, a subtotal, a tax line, a note): give "belongs_to": that payment's id (usually \
+comes_after, but a note may sit above its payment) and null for everything else. \
+(2) A payment message of its own: "belongs_to": null, and for one that is clearly money \
+PAID OUT, copy from it exactly as written: "amount_text" (the amount paid, \
 without the currency word), "date_text" (the date), "code" (the transaction code or \
 reference), and "payee" (the business name, or null). Copy characters exactly; never \
 work anything out. If it is not money paid out, or any of those is missing, give null \
 for those fields. Also give "category", "kind" and "description" (its title) for it, \
-chosen as for payees (null if it is not money paid out).
+chosen as for payees (null if it is not money paid out). (3) Neither (a greeting, money \
+received, noise): null for everything.
 - "titles": payments whose category is already known (from a saved rule), shown with the \
 same fields as payees plus "category". For each, give only "title", worded as for a \
 payee's "description" above.
@@ -129,8 +136,8 @@ payee's "description" above.
 Reply shape:
 {"payees": [{"id": "p1", "category": "...", "kind": "operating", "description": null, \
 "why": "...", "confident": true}],
- "messages": [{"id": "m1", "amount_text": "1,500.00", "date_text": "5/11/26", "code": "...", "payee": "...", \
-"category": "...", "kind": "operating", "description": "..."}],
+ "messages": [{"id": "m1", "belongs_to": null, "amount_text": "1,500.00", "date_text": "5/11/26", "code": "...", \
+"payee": "...", "category": "...", "kind": "operating", "description": "..."}],
  "titles": [{"id": "t1", "title": "..."}]}"""
 
 
@@ -154,12 +161,13 @@ def reply_schema(category_names):
     }
     message = {
         "type": "object",
-        "properties": {"id": {"type": "string"}, "amount_text": text_or_null, "date_text": text_or_null,
+        "properties": {"id": {"type": "string"}, "belongs_to": text_or_null,
+                       "amount_text": text_or_null, "date_text": text_or_null,
                        "code": text_or_null, "payee": text_or_null,
                        "category": {"anyOf": [{"type": "string", "enum": list(category_names)}, {"type": "null"}]},
                        "kind": {"anyOf": [{"type": "string", "enum": ["operating", "capital"]}, {"type": "null"}]},
                        "description": text_or_null},
-        "required": ["id", "amount_text", "date_text", "code", "payee", "category", "kind", "description"],
+        "required": ["id", "belongs_to", "amount_text", "date_text", "code", "payee", "category", "kind", "description"],
         "additionalProperties": False,
     }
     title = {
@@ -247,6 +255,7 @@ def _about_payee(item, history, typed):
         "is_person": bool(item.get("is_person")),
         "account": ai_safe_account(item.get("account")),
         "what_for": scrub(typed or (item.get("description") if is_cash else ""))[:200] or None,
+        "details": [scrub(line)[:200] for line in (item.get("details") or [])[:6]],
         "payments": [],
         "total": Decimal("0"),
         "history": _past_choices(_history_for(item, history)),
@@ -306,10 +315,18 @@ def build_request(review, note, categories, history=None, examples=None, what_fo
             titles.append(dict(entry, id=f"t{n}", total=str(entry["total"])))
 
     messages = []
-    unread = [i for i in review if i["status"] == "unrecognised" and i["key"].startswith("message-") and only is None]
+    id_of = {key: short_id for short_id, key in ids.items()}
+    above, unread = {}, []
+    last_payment = None
+    for item in review:
+        if item["status"] in _ASKED_ABOUT:
+            last_payment = id_of.get(item.get("group_key") if item["status"] == "needs_category" else item["key"])
+        elif item["status"] == "unrecognised" and item["key"].startswith("message-") and only is None:
+            unread.append(item)
+            above[item["key"]] = last_payment
     for n, item in enumerate(unread[:MAX_MESSAGES_PER_CALL], start=1):
         ids[f"m{n}"] = item["key"]
-        messages.append({"id": f"m{n}", "text": scrub(item["source_message"])[:600]})
+        messages.append({"id": f"m{n}", "text": scrub(item["source_message"])[:600], "comes_after": above[item["key"]]})
 
     payload = {
         "categories": [c["name"] for c in categories if c.get("is_active", True)],
@@ -355,7 +372,8 @@ def _short_text(value, limit):
 def parse_reply(content, ids, categories):
     """{'payees': {group_key: {category_id, kind, description, why, confident}},
         'readings': {item_key: {amount_text, date_text, code, payee, category_id, kind, title}},
-        'titles': {item_key: title}} (titles for rule-filled payments).
+        'titles': {item_key: title},   (titles for rule-filled payments)
+        'attachments': {unread item key: group key or item key it describes}}.
     A category not in the list becomes Other (and not confident); anything
     unexpected is dropped."""
     reply = _json_object(content)
@@ -382,12 +400,17 @@ def parse_reply(content, ids, categories):
             "confident": entry.get("confident") is True and listed_id is not None,
         }
 
-    readings = {}
+    readings, attachments = {}, {}
     for entry in reply.get("messages") or []:
         if not isinstance(entry, dict) or not str(entry.get("id", "")).startswith("m"):
             continue
         item_key = ids.get(entry["id"])
         if item_key is None:
+            continue
+        # Detail about a payment: which one (a payee group or a titled row).
+        belongs_to = entry.get("belongs_to") if isinstance(entry.get("belongs_to"), str) else ""
+        if belongs_to[:1] in ("p", "t") and belongs_to in ids:
+            attachments[item_key] = ids[belongs_to]
             continue
         reading = {k: _short_text(entry.get(k), 120) for k in ("amount_text", "date_text", "code", "payee")}
         if reading["amount_text"] and reading["date_text"] and reading["code"]:
@@ -405,7 +428,7 @@ def parse_reply(content, ids, categories):
         title = _short_text(entry.get("title"), 120)
         if item_key is not None and title:
             titles[item_key] = title
-    return {"payees": payees, "readings": readings, "titles": titles}
+    return {"payees": payees, "readings": readings, "titles": titles, "attachments": attachments}
 
 
 # ---- Checking a reading against the message ----
@@ -476,10 +499,32 @@ def verify_reading(source_message, reading, today):
     return {
         "status": "expense", "message_type": "ai_read", "reference": code.upper(), "spent_on": spent_on,
         "amount": amount, "fee": None, "payee": payee, "label": payee or "Read by AI", "account": None,
-        "bank_txn": None, "is_person": False,
+        "bank_txn": None, "is_person": False, "details": [], "tax": None,
         "method": "mpesa" if re.fullmatch(r"[A-Z0-9]{10}", code.upper()) else None,
         "rule_keys": [], "source_message": source_message, "warnings": [], "ai_read": True,
     }, None
+
+
+def apply_attachments(review, choices):
+    """On save: pieces the AI said describe a payment, and the user kept
+    attached (choice 'attached': their keys), are added to that payment as
+    details, through the same code a line pasted under it goes through: the
+    text is kept with its message and any tax is read by the app's own
+    pattern, never taken from the AI. Only pieces the app couldn't read can
+    be attached. Returns the keys attached."""
+    by_key = {item["key"]: item for item in review}
+    attached = set()
+    for key, choice in choices.items():
+        target = by_key.get(key)
+        if target is None or target["status"] not in _ASKED_ABOUT:
+            continue
+        for piece_key in choice.get("attached") or []:
+            piece = by_key.get(piece_key)
+            if piece is None or piece["status"] != "unrecognised" or piece_key in attached:
+                continue
+            attach_detail(target, piece["source_message"].strip())
+            attached.add(piece_key)
+    return attached
 
 
 def apply_readings(review, choices, today):
@@ -572,7 +617,7 @@ def suggest(review, note, categories, today, history=None, examples=None, what_f
     against their message are left out. Raises Unavailable."""
     payload, ids = build_request(review, note, categories, history, examples, what_for, only)
     if not has_work(payload):
-        return {"payees": {}, "readings": {}, "titles": {}, "source": None, "claude_failure": None}
+        return {"payees": {}, "readings": {}, "titles": {}, "attachments": {}, "source": None, "claude_failure": None}
     parsed, source, claude_failure = _ask(payload, ids, categories)
     sources = {item["key"]: item["source_message"] for item in review}
     readings = {}
@@ -584,6 +629,6 @@ def suggest(review, note, categories, today, history=None, examples=None, what_f
     for group_key, name in known_payees(review, history or {}).items():
         if group_key in parsed["payees"]:
             parsed["payees"][group_key]["known_payee"] = name
-    return {"payees": parsed["payees"], "readings": readings, "titles": parsed["titles"], "source": source,
-            "claude_failure": claude_failure}
+    return {"payees": parsed["payees"], "readings": readings, "titles": parsed["titles"],
+            "attachments": parsed["attachments"], "source": source, "claude_failure": claude_failure}
 
