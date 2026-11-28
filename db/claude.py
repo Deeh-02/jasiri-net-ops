@@ -31,7 +31,7 @@ FINANCE_EFFORT = "high"
 
 class ClaudeError(Exception):
     """The call failed. `kind` is one of: not_configured, auth, rate_limited,
-    timeout, network, upstream, refused, bad_response."""
+    timeout, network, upstream, no_credit, refused, bad_response."""
 
     def __init__(self, kind):
         super().__init__(kind)
@@ -81,6 +81,10 @@ def ask_json(system, user_text, schema, timeout_seconds=90, max_tokens=16000):
     except anthropic.APIConnectionError:
         raise ClaudeError("network")
     except anthropic.APIStatusError as e:
+        # An empty prepaid balance comes back as a plain 400, not an auth error.
+        if e.status_code == 400 and "credit balance" in str(getattr(e, "message", "") or e).lower():
+            log.error("Claude's account is out of credit - top it up in the Anthropic Console (Plans & Billing)")
+            raise ClaudeError("no_credit")
         log.error("Claude answered HTTP %s", e.status_code)
         raise ClaudeError("upstream")
 

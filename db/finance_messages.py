@@ -174,9 +174,13 @@ def read_message(text, today):
       unrecognised  no pattern matched; the text is shown as it is
     """
     flat = re.sub(r"\s+", " ", text).strip()
-    if _REVERSAL.search(flat):
+    # Only a message with a transaction code is M-Pesa's or the bank's own
+    # word on a reversal or money received; a typed line ("the token payment
+    # got reversed so I paid again") is left for the AI or the cash reader.
+    is_transaction_text = _CODE_LIKE.search(flat) is not None
+    if is_transaction_text and _REVERSAL.search(flat):
         return {"status": "reversal", "source_message": text}
-    if _MONEY_IN.search(flat):
+    if is_transaction_text and _MONEY_IN.search(flat):
         return {"status": "money_in", "source_message": text}
 
     for message_type, pattern in _PATTERNS:

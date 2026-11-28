@@ -162,6 +162,8 @@ class FoundExpense(BaseModel):
     (finance_ai.apply_found); never trusted."""
     pieces: list[Annotated[str, Field(max_length=40)]] = Field(max_length=20)
     amount_text: str | None = Field(None, max_length=40)
+    # "3 fundis 500 each": the count as written; the app multiplies.
+    count_text: str | None = Field(None, max_length=20)
     date_text: str | None = Field(None, max_length=60)
     code: str | None = Field(None, max_length=40)
     method: Literal["cash", "mpesa", "bank"] | None = None

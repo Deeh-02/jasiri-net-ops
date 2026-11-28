@@ -118,12 +118,16 @@ panels, vehicles, tools), otherwise "operating";
 (e.g. "SMS top-up", "Motorbike fuel", "5 Nokia routers", "E-Citizen fee"). Use what_for, \
 then any pieces that describe the payment, then the name and the history; null only if \
 nothing hints at it;
+  "payee": who was actually paid, only when "payee" is null (a bank transfer to a masked \
+number): a name the pieces say ("paid Gibson Ndunge") or, failing that, the history's \
+"known_as"; otherwise null;
   "why": at most 12 words on what the choice rests on, e.g. "18 of 19 past payments were fuel";
   "confident": true only when the owner's words, the history or the name make the category \
 clear. A person paid for many kinds of work (history spread over several categories) with \
 nothing said about this payment: pick the likeliest and give false.
 - "titles": payments the app read whose category a saved rule already gives (shown with \
-"category"). For each, give only "title", worded as a "description" above.
+"category"). For each, give "title", worded as a "description" above, and "payee" as for \
+payees.
 - "pieces": everything else in the paste, in order, each with "comes_after": the id of the \
 payment just above it ("p…" or "t…"), or null. Sort every piece into one of these:
   (a) Detail about one of the payments (an invoice line, a subtotal, a tax line, a note \
@@ -131,23 +135,37 @@ about it, even one written above it): list it in "attach" with "to": that paymen
   (b) Money paid out that the app didn't read (a cash payment told in words, a payment \
 message in a format the app doesn't know, one line naming several payments): add one entry \
 to "found" per expense, with "pieces": the ids of every piece it comes from. Copy \
-"amount_text" EXACTLY as written in the pieces (e.g. "1,500", "2k", "KSh 400", "1500/=") \
-without working anything out; "date_text" exactly as written ("19/11/26", "yesterday", \
-"Monday", "jana") or null if no day is said; "code" (a transaction code) exactly as \
-written or null; "method": "cash", "mpesa" or "bank" if the words say, else null; \
+"amount_text" EXACTLY as written in the pieces, the money only (e.g. "1,500", "2k", \
+"KSh 400", "1500/=", "500 bob", "ngiri mbili", "two thousand"), without working anything \
+out: the app reads it. Where a total is written, use the total. Where only a price for \
+one and a count are written ("3 fundis 500 each"), give the price for one as \
+"amount_text" ("500") and the count exactly as written as "count_text" ("3"); otherwise \
+"count_text": null. "date_text": the day exactly as written ("19/11/26", "yesterday", \
+"Monday", "jana", "the 20th", "Nov 21", "last week Tuesday") or null if no day is \
+said; "code" (a transaction code) exactly as written or null; "method": "cash", "mpesa" or "bank" if the words say, else null; \
 "payee" (who was paid) or null; "description" (its title), "category" and "kind" as for \
 payees. If the amount isn't given anywhere, give "amount_text": null and "question": a \
 short question for the owner, e.g. "How much did you pay Derrick for transport?"; \
-otherwise "question": null.
-  (c) Neither (a greeting, money received, a note about the whole batch, noise): list it in \
-"ignore" with a short "why". A note about the whole batch still guides your choices.
+otherwise "question": null. Ask the same way, offering your working, when the amount \
+spent needs sums beyond a count (change given back, "5,000 less 500": "Was it KSh 4,500, \
+5,000 less the 500 change?") or is in another currency ("How much in KSh was the $20?").
+  (c) Neither (a greeting, money received, a refund, a failed or cancelled payment, a \
+payment still to be made, a note about the whole batch, noise): list it in "ignore" with a \
+short "why". A note about the whole batch still guides your choices.
+A payment message the app couldn't read that shows a transaction cost: the cost is its \
+own expense (category for M-Pesa or bank charges), as the app does for messages it reads. \
+Cash withdrawn at an agent or ATM is not an expense itself (the money just became cash), \
+only its cost is, unless the words say what the cash paid for. Words that repeat a payment \
+the app already read ("paid John 6k for the routers" under John's message) are detail \
+for it (attach), not a second expense. Something clearly personal (school fees, \
+groceries for home) is not a business expense: ignore it and say so.
 Every piece goes in exactly one of attach, found (via its pieces) or ignore.
 
 Reply shape:
 {"payees": [{"id": "p1", "category": "...", "kind": "operating", "description": "...", \
-"why": "...", "confident": true}],
- "titles": [{"id": "t1", "title": "..."}],
- "found": [{"pieces": ["f1"], "amount_text": "1,500", "date_text": "yesterday", "code": null, \
+"payee": null, "why": "...", "confident": true}],
+ "titles": [{"id": "t1", "title": "...", "payee": null}],
+ "found": [{"pieces": ["f1"], "amount_text": "1,500", "count_text": null, "date_text": "yesterday", "code": null, \
 "method": "cash", "payee": "Derrick", "description": "Motorbike fuel", "category": "...", \
 "kind": "operating", "question": null}],
  "attach": [{"piece": "f2", "to": "p1"}],
@@ -168,9 +186,10 @@ def reply_schema(category_names):
 
     payee = shape({"id": {"type": "string"}, "category": {"type": "string", "enum": list(category_names)},
                    "kind": {"type": "string", "enum": ["operating", "capital"]}, "description": text_or_null,
-                   "why": {"type": "string"}, "confident": {"type": "boolean"}})
-    title = shape({"id": {"type": "string"}, "title": text_or_null})
+                   "payee": text_or_null, "why": {"type": "string"}, "confident": {"type": "boolean"}})
+    title = shape({"id": {"type": "string"}, "title": text_or_null, "payee": text_or_null})
     found = shape({"pieces": {"type": "array", "items": {"type": "string"}}, "amount_text": text_or_null,
+                   "count_text": text_or_null,
                    "date_text": text_or_null, "code": text_or_null, "method": one_of_or_null(("cash", "mpesa", "bank")),
                    "payee": text_or_null, "description": text_or_null, "category": one_of_or_null(category_names),
                    "kind": one_of_or_null(("operating", "capital")), "question": text_or_null})
@@ -220,18 +239,30 @@ def _past_choices(entries):
              "known_as": [scrub(n)[:80] for n in _real_names(e.get("known_as") or [])]} for e in entries]
 
 
+def row_key(item):
+    """How the page finds a payment's row: its review group for one still
+    needing a category, its own key for one a rule filled."""
+    return item["group_key"] if item["status"] == "needs_category" else item["key"]
+
+
+def nameless_rows(review):
+    """Row keys of the payments asked about whose message names no one (a
+    bank transfer to a masked number): the only ones given a payee."""
+    return {row_key(i) for i in review if i["status"] in _ASKED_ABOUT and not i.get("payee")}
+
+
 def known_payees(review, history):
-    """{group key: name} for nameless bank transfers whose number the owner
+    """{row key: name} for nameless bank transfers whose number the owner
     has named before ('+254**8687' was Gibson Ndunge), so the page can fill
-    the "Who was paid" box. Worked out from saved expenses, not by the AI."""
+    the "Paid to" box. Worked out from saved expenses, not by the AI."""
     known = {}
     for item in review:
-        if item["status"] != "needs_category" or item.get("payee") or not item.get("to_account"):
+        if item["status"] not in _ASKED_ABOUT or item.get("payee") or not item.get("to_account"):
             continue
         for entry in _history_for(item, history):
             names = _real_names(entry.get("known_as") or [])
             if names:
-                known[item["group_key"]] = names[0]
+                known[row_key(item)] = names[0]
                 break
     return known
 
@@ -369,6 +400,7 @@ def _short_text(value, limit):
 def parse_reply(content, ids, categories):
     """{'payees': {group_key: {category_id, kind, description, why, confident}},
         'titles': {item_key: title},   (titles for rule-filled payments)
+        'title_payees': {item_key: payee},   (who a rule-filled one paid)
         'found': [{pieces: [piece keys], amount_text, date_text, code, method,
                    payee, title, category_id, kind, question}],  (not yet checked)
         'attachments': {piece key: group key or item key it describes},
@@ -395,6 +427,7 @@ def parse_reply(content, ids, categories):
             "category_id": category_id,
             "kind": entry.get("kind") if entry.get("kind") in ("operating", "capital") else "operating",
             "description": _short_text(entry.get("description"), 120),
+            "payee": _short_text(entry.get("payee"), 120),
             "why": _short_text(entry.get("why"), 160),
             "confident": entry.get("confident") is True and listed_id is not None,
         }
@@ -414,6 +447,7 @@ def parse_reply(content, ids, categories):
         found.append({
             "pieces": pieces,
             "amount_text": _short_text(entry.get("amount_text"), 40),
+            "count_text": _short_text(entry.get("count_text"), 20),
             "date_text": _short_text(entry.get("date_text"), 60),
             "code": _short_text(entry.get("code"), 40),
             "method": entry.get("method") if entry.get("method") in ("cash", "mpesa", "bank") else None,
@@ -437,15 +471,20 @@ def parse_reply(content, ids, categories):
         if isinstance(entry, dict) and piece_keys([entry.get("piece")]):
             ignored[piece_keys([entry.get("piece")])[0]] = _short_text(entry.get("why"), 160)
 
-    titles = {}
+    titles, title_payees = {}, {}
     for entry in reply.get("titles") or []:
         if not isinstance(entry, dict) or not str(entry.get("id", "")).startswith("t"):
             continue
         item_key = ids.get(entry["id"])
-        title = _short_text(entry.get("title"), 120)
-        if item_key is not None and title:
+        if item_key is None:
+            continue
+        title, payee = _short_text(entry.get("title"), 120), _short_text(entry.get("payee"), 120)
+        if title:
             titles[item_key] = title
-    return {"payees": payees, "titles": titles, "found": found, "attachments": attachments, "ignored": ignored}
+        if payee:
+            title_payees[item_key] = payee
+    return {"payees": payees, "titles": titles, "title_payees": title_payees, "found": found,
+            "attachments": attachments, "ignored": ignored}
 
 
 # ---- Checking what the AI found against the owner's own words ----
@@ -484,25 +523,70 @@ _WEEKDAYS = {name: n for n, names in enumerate((
     ("sunday", "sun", "jumapili"))) for name in names}
 
 
+_TIME_OF_DAY = r"(?:morning|afternoon|evening|night|asubuhi|mchana|jioni|usiku)"
+_DAYS_BACK_SAID = {**_DAYS_BACK, "this morning": 0, "this afternoon": 0, "this evening": 0, "tonight": 0,
+                   "last night": 1}
+
+
+def _day_of_month(day, today):
+    """The latest past (or today's) date on that day of the month."""
+    year, month = today.year, today.month
+    for _ in range(3):
+        try:
+            candidate = date(year, month, day)
+        except ValueError:
+            candidate = None
+        if candidate and candidate <= today:
+            return candidate
+        year, month = (year, month - 1) if month > 1 else (year - 1, 12)
+    return None
+
+
 def resolve_day(text, today):
     """A day the app reads from the owner's words: any form read_date_text
     knows; "today", "yesterday", "day before yesterday" (and leo, jana,
-    juzi); a weekday ("Monday", "last Friday", "jumamosi": the latest one,
-    today included); a day and month with no year ("5 Nov", "5/11": this
-    year, or last year if that would be in the future). None otherwise."""
-    words = re.sub(r"\s+", " ", (text or "").strip().lower())
+    juzi), with a time of day or not ("yesterday morning", "jana jioni",
+    "last night"); a weekday ("Monday", "last Friday", "jumamosi": the
+    latest one, today included; "last week Tuesday": that day of the week
+    before this one, weeks starting Monday); a day and month with no year
+    ("5 Nov", "Nov 5th", "5/11": this year, or last year if that would be
+    in the future); a day of the month alone ("the 20th", "tarehe 18": the
+    latest one). None otherwise."""
     exact = read_date_text(text)
     if exact:
         return exact
-    if words in _DAYS_BACK:
-        return today - timedelta(days=_DAYS_BACK[words])
-    weekday = re.sub(r"^(?:last|on|this past) ", "", words)
+    words = re.sub(r"\s+", " ", (text or "").strip().lower()).strip(" .,;:")
+    words = re.sub(r"^(?:on|tarehe|siku ya)\s+", "", words)
+    words = re.sub(r"^(?:on\s+)?the\s+", "", words)
+    if words in _DAYS_BACK_SAID:
+        return today - timedelta(days=_DAYS_BACK_SAID[words])
+    with_time = re.fullmatch(rf"(.+?) {_TIME_OF_DAY}|{_TIME_OF_DAY} (?:ya |of )?(.+)", words)
+    if with_time and (with_time[1] or with_time[2]) in _DAYS_BACK:
+        return today - timedelta(days=_DAYS_BACK[with_time[1] or with_time[2]])
+    last_week = re.fullmatch(r"last week (\w+)|(\w+) last week|(\w+) of last week", words)
+    if last_week:
+        weekday = _WEEKDAYS.get(last_week[1] or last_week[2] or last_week[3])
+        if weekday is None:
+            return None
+        this_monday = today - timedelta(days=today.weekday())
+        return this_monday - timedelta(days=7) + timedelta(days=weekday)
+    weekday = re.sub(r"^(?:last|on|this past|this) ", "", words)
     if weekday in _WEEKDAYS:
         return today - timedelta(days=(today.weekday() - _WEEKDAYS[weekday]) % 7)
+    ordinal = r"(\d{1,2})(?:st|nd|rd|th)?"
+    day_alone = re.fullmatch(ordinal, words)
+    if day_alone:
+        return _day_of_month(int(day_alone[1]), today)
     try:
-        found = re.fullmatch(r"(\d{1,2})(?:st|nd|rd|th)?[ \-]([a-z]{3})[a-z]*", words)
+        found = re.fullmatch(rf"{ordinal}(?: of)?[ \-]([a-z]{{3}})[a-z]*", words)
+        month_first = re.fullmatch(rf"([a-z]{{3}})[a-z]*\.? {ordinal}(?:,? (\d{{4}}))?", words)
         if found and found[2] in _MONTHS:
             day = date(today.year, _MONTHS[found[2]], int(found[1]))
+        elif month_first and month_first[1] in _MONTHS:
+            year = int(month_first[3]) if month_first[3] else today.year
+            day = date(year, _MONTHS[month_first[1]], int(month_first[2]))
+            if month_first[3]:
+                return day
         else:
             found = re.fullmatch(r"(\d{1,2})/(\d{1,2})", words)
             day = date(today.year, int(found[2]), int(found[1])) if found else None
@@ -514,30 +598,135 @@ def resolve_day(text, today):
 
 
 # How an amount may be written: "1,500", "1500.50", "KSh 1,500", "ksh400",
-# "1500/=", "2k", "2.5k".
+# "Sh. 300", "1500/=", "2,000/-", "500 bob", "2k", "2.5k", "2 thao", "15 thousand".
 _AMOUNT_WRITTEN = re.compile(
-    r"(?:(?:ksh|kes)\.?\s?)?(?P<number>\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?)(?P<thousands>\s?k)?(?:\s?/=)?",
+    r"(?:(?:kshs?|kes|shs?)\.?\s?)?(?P<number>\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?)"
+    r"(?:(?P<k>\s?k)|\s(?P<thousand>thousand|thao|elfu|ngiri))?"
+    r"(?:\s?/[=-]|\s?(?:kshs?|kes|shs?|bob|shillings?)\.?)?",
     re.IGNORECASE)
+
+# Money in words, read by the app (never worked out by the AI). English as
+# usual ("two thousand five hundred"); Swahili with the count after its
+# word ("elfu mbili" 2,000, "elfu mbili mia tano" 2,500, "mia tano na hamsini"
+# 550), the thousands count one word only, so "elfu kumi na tano" (15,000
+# or 10,005?) is not guessed at: the owner is asked instead.
+_EN_NUMBERS = {w: n for n, w in enumerate(
+    "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen "
+    "sixteen seventeen eighteen nineteen".split())}
+_EN_NUMBERS.update({w: 10 * n for n, w in enumerate("twenty thirty forty fifty sixty seventy eighty ninety".split(), start=2)})
+_SW_UNITS = {w: n for n, w in enumerate("moja mbili tatu nne tano sita saba nane tisa".split(), start=1)}
+_SW_TENS = {w: 10 * n for n, w in enumerate(
+    "kumi ishirini thelathini arobaini hamsini sitini sabini themanini tisini".split(), start=1)}
+_SW_THOUSAND = ("elfu", "ngiri", "thao")
+_MONEY_WORDS = re.compile(r"(?:(?:kshs?|kes|shs?)\.?\s)?(?P<words>[a-z][a-z\d\s-]*?)(?:\s(?:kshs?|kes|shs?|bob|shillings?))?",
+                          re.IGNORECASE)
+
+
+def _english_words(words):
+    total = current = 0
+    seen_number = False
+    for word in words:
+        if word in _EN_NUMBERS:
+            current += _EN_NUMBERS[word]
+        elif word == "a":
+            current += 1
+        elif word == "hundred":
+            current = (current or 1) * 100
+        elif word == "thousand":
+            total, current = total + (current or 1) * 1000, 0
+        elif word == "and" and seen_number:
+            continue
+        else:
+            return None
+        seen_number = True
+    return total + current if seen_number else None
+
+
+def _swahili_count(words, at, allowed):
+    """(value, next position) for one count word at words[at], or None."""
+    if at < len(words) and words[at] in allowed:
+        return allowed[words[at]], at + 1
+    if at < len(words) and words[at].isdigit() and 0 < int(words[at]) < 1000:
+        return int(words[at]), at + 1
+    return None
+
+
+def _swahili_words(words):
+    at, total = 0, 0
+    if at < len(words) and words[at] in _SW_THOUSAND:
+        count = _swahili_count(words, at + 1, {**_SW_UNITS, **_SW_TENS})
+        if count is None:
+            return None
+        total, at = count[0] * 1000, count[1]
+    if at < len(words) and words[at] == "mia":
+        count = _swahili_count(words, at + 1, _SW_UNITS)
+        if count is None or count[0] > 9:
+            return None
+        total, at = total + count[0] * 100, count[1]
+        if at < len(words) and words[at] == "na":
+            at += 1
+        rest = _swahili_count(words, at, _SW_TENS)
+        if rest:
+            total, at = total + rest[0], rest[1]
+            if at < len(words) and words[at] == "na":
+                at += 1
+            unit = _swahili_count(words, at, _SW_UNITS)
+            if unit and unit[0] <= 9:
+                total, at = total + unit[0], unit[1]
+    return total if total and at == len(words) else None
+
+
+def read_money_words(text):
+    """Money written in words ("ngiri mbili", "two thousand", "mia tano"):
+    its value, or None when the words aren't plainly one amount."""
+    found = _MONEY_WORDS.fullmatch(re.sub(r"\s+", " ", (text or "").strip().lower()))
+    if not found:
+        return None
+    words = found["words"].replace("-", " ").split()
+    # "2 thao" / "elfu 2" mix a figure in.
+    value = _english_words(words)
+    if value is None:
+        value = _swahili_words(words)
+    return Decimal(value) if value else None
 
 
 def read_amount(text):
-    """The money in one written amount, read by the app: '2k' -> 2000."""
-    found = _AMOUNT_WRITTEN.fullmatch((text or "").strip())
+    """The money in one written amount, read by the app: '2k' -> 2000,
+    'ngiri mbili' -> 2000."""
+    text = (text or "").strip()
+    found = _AMOUNT_WRITTEN.fullmatch(text)
     if not found:
-        return None
+        return read_money_words(text)
     try:
         value = Decimal(found["number"].replace(",", ""))
     except InvalidOperation:
         return None
-    return value * 1000 if found["thousands"] else value
+    return value * 1000 if found["k"] or found["thousand"] else value
+
+
+def read_count(text):
+    """How many, as written ("3", "three", "tatu"), for "3 fundis 500 each":
+    a whole number from 2 to 500, or None."""
+    words = (text or "").strip().lower()
+    if re.fullmatch(r"\d{1,3}", words):
+        count = int(words)
+    else:
+        count = _EN_NUMBERS.get(words) or _SW_UNITS.get(words) or _SW_TENS.get(words)
+    return count if count and 2 <= count <= 500 else None
 
 
 def _quoted(quote, text):
     """Whether `quote` is in `text` as written, on its own (not the tail or
     head of a longer number or word), ignoring case."""
-    # A plain number must not be the start of "2k" or "2.5k" either.
-    end = r"(?![A-Za-z0-9])" if quote[-1:].isalpha() else r"(?![\d,]|\.\d|\s?[kK](?![A-Za-z]))"
-    return re.search(rf"(?<![\d,.]){re.escape(quote)}{end}", text, re.IGNORECASE) is not None
+    # A plain number must not be the head of "1,500", "2.5" or "2k"; a
+    # comma or full stop after it ("fuel 1000, airtime 500") is punctuation.
+    end = r"(?![A-Za-z0-9])" if quote[-1:].isalpha() else r"(?!\d|[,.]\d|\s?[kK](?![A-Za-z]))"
+    start = r"(?<![A-Za-z0-9])" if quote[:1].isalpha() else r"(?<!\d)(?<!\d[,.])"
+    pattern = re.escape(re.sub(r"\s+", " ", quote.strip())).replace(r"\ ", r"\s+")
+    return re.search(rf"{start}{pattern}{end}", text, re.IGNORECASE) is not None
+
+
+_EACH_WORDS = re.compile(r"\b(?:each|per|apiece|kila)\b|@|\d\s?[x×]\s?\d|\b[x×]\s?\d", re.IGNORECASE)
 
 
 def verify_found(found, text, today, default_day):
@@ -547,7 +736,9 @@ def verify_found(found, text, today, default_day):
     must be written in the text and readable by read_amount; a code, if
     given, must be in the text; a day must be written in the text and
     readable by resolve_day, or the expense counts on default_day (the "date
-    for lines that don't say" box)."""
+    for lines that don't say" box). With count_text ("3 fundis 500 each"),
+    the amount is the price of one and the count must be written too: the
+    app multiplies them."""
     flat = re.sub(r"\s+", " ", text or "")
     amount_text = (found.get("amount_text") or "").strip()
     if not amount_text:
@@ -561,8 +752,19 @@ def verify_found(found, text, today, default_day):
         return None, "The amount must be more than zero."
     warnings = []
     # "5 Nokia routers": a small bare number may be a count, not money.
-    if amount < 100 and not re.search(r"ksh|kes|/=", amount_text, re.IGNORECASE):
+    if amount < 100 and not re.search(r"ksh|kes|/=|/-|bob|sh", amount_text, re.IGNORECASE):
         warnings.append(f"Is {amount_text} the money or a count? Check it before saving.")
+    count_text = (found.get("count_text") or "").strip()
+    if count_text:
+        count = read_count(count_text)
+        if count is None or not _quoted(count_text, flat):
+            return None, "That count isn't in what was pasted."
+        # "2 routers 6,000" is 6,000 for both: only words that say so make
+        # the amount a price for one.
+        if not _EACH_WORDS.search(flat):
+            return None, "Nothing says the amount is for each one."
+        amount *= count
+        warnings.append(f"{count} × {amount_text} = KSh {amount:,.2f}, worked out by the app. Check it.")
 
     code = (found.get("code") or "").strip()
     if code and (not re.fullmatch(r"[A-Za-z0-9]{6,24}", code) or not re.search(rf"\b{re.escape(code)}\b", flat)):
@@ -665,6 +867,7 @@ class Unavailable(Exception):
 _FAILURE_TEXT = {
     "not_configured": "no key is set",
     "auth": "the key or the account's credit needs checking",
+    "no_credit": "its account has run out of credit",
     "rate_limited": "it is busy",
     "timeout": "it took too long",
     "network": "it couldn't be reached",
@@ -715,11 +918,82 @@ def _ask(payload, ids, categories):
                       f"then DeepSeek failed ({deepseek_failure}).")
 
 
+def paid_to(review, history, parsed):
+    """{row key: who was paid} for payments whose message names no one: the
+    name the owner wrote in the paste (as the AI read it), else the one they
+    gave that number before. A name the message itself gives is never
+    replaced."""
+    from_ai = {key: s["payee"] for key, s in parsed["payees"].items() if s.get("payee")}
+    from_ai.update(parsed.get("title_payees") or {})
+    named = dict(known_payees(review, history))
+    named.update(from_ai)
+    nameless = nameless_rows(review)
+    return {key: name for key, name in named.items() if key in nameless}
+
+
+# Which part of a found expense each of verify_found's reasons is about.
+def salvage_found(entry, text, today, default_day):
+    """An expense the AI found, made as good as the checks allow, never
+    dropped without a word: checked figures as they are; a code that isn't
+    in the paste left off; a day the app can't read (or in the future)
+    replaced by default_day, with a warning; an amount it can't check (or
+    none) turned into the AI's question for the owner. Returns the entry
+    with 'amount', 'spent_on', 'reference', 'method', 'payee' and
+    'warnings' set (amount None while it is a question), or None if there
+    is nothing to show."""
+    entry = dict(entry)
+    notes = []
+    for _ in range(3):
+        if not entry.get("amount_text"):
+            break
+        draft, why = verify_found(entry, text, today, default_day)
+        if draft is not None:
+            return dict(entry, amount=draft["amount"], spent_on=draft["spent_on"], reference=draft["reference"],
+                        method=draft["method"], payee=draft["payee"], warnings=notes + draft["warnings"])
+        if why in ("That count isn't in what was pasted.", "Nothing says the amount is for each one."):
+            notes.append(f"The AI read {entry['amount_text']} as the price of one; nothing says so, "
+                         "so it is taken as the total. Check it.")
+            entry["count_text"] = None
+        elif why == "That code isn't in what was pasted.":
+            notes.append(f"The code {entry['code']} isn't in the paste, so it was left off.")
+            entry["code"] = None
+        elif why in ("That day isn't in what was pasted.", "The day couldn't be read.",
+                     "The day is in the future or too far back."):
+            notes.append(f"The day \u201c{entry['date_text']}\u201d couldn't be read, so it counts on "
+                         f"{default_day:%d %b %Y}. Change it after saving if that's wrong."
+                         if entry.get("date_text") else why)
+            if not entry.get("date_text"):
+                break
+            entry["date_text"] = None
+        else:
+            # The amount: the owner says it instead.
+            said = entry.get("amount_text")
+            entry.update(amount_text=None, count_text=None,
+                         question=entry.get("question") or (f"How much was it? (The AI read \u201c{said}\u201d.)"
+                                                            if said else "How much was it?"))
+            break
+    if entry.get("amount_text") or not entry.get("question"):
+        return None
+    # The owner's answer is checked on save with the rest: a day or code
+    # that can't pass then is left off now.
+    flat = re.sub(r"\s+", " ", text)
+    spent_on = None
+    if entry.get("date_text"):
+        spent_on = resolve_day(entry["date_text"], today) if entry["date_text"].lower() in flat.lower() else None
+        if spent_on is None or spent_on > today or spent_on.year < 2020:
+            notes.append(f"The day \u201c{entry['date_text']}\u201d couldn't be read, so it counts on "
+                         f"{default_day:%d %b %Y}. Change it after saving if that's wrong.")
+            entry["date_text"], spent_on = None, None
+    if entry.get("code") and not re.search(rf"\b{re.escape(entry['code'])}\b", flat):
+        entry["code"] = None
+    return dict(entry, amount=None, spent_on=spent_on, reference=entry.get("code"), warnings=notes)
+
+
 def suggest(review, note, categories, today, history=None, examples=None, what_for=None, only=None,
             default_day=None):
     """One question for the whole paste (to Claude, or DeepSeek if Claude
     fails). Returns
-      {'payees': ..., 'titles': ..., 'attachments': ..., 'ignored': ...,
+      {'payees': ..., 'titles': ..., 'paid_to': {row key: name}, 'attachments': ..., 'ignored': ...,
        'found': [{key 'found-n', pieces, amount_text, date_text, code, method,
                   payee, title, category_id, kind, question,
                   amount, spent_on, reference}],
@@ -731,25 +1005,18 @@ def suggest(review, note, categories, today, history=None, examples=None, what_f
     default_day = default_day or today
     payload, ids = build_request(review, note, categories, history, examples, what_for, only)
     if not has_work(payload):
-        return {"payees": {}, "titles": {}, "found": [], "attachments": {}, "ignored": {},
+        return {"payees": {}, "titles": {}, "paid_to": {}, "found": [], "attachments": {}, "ignored": {},
                 "source": None, "claude_failure": None}
     parsed, source, claude_failure = _ask(payload, ids, categories)
     found = []
     for entry in parsed["found"]:
-        checked = {"amount": None, "spent_on": None, "reference": None}
-        if entry["amount_text"]:
-            text = pieces_text(review, entry["pieces"])
-            draft, _ = verify_found(entry, text, today, default_day) if text is not None else (None, None)
-            if draft is None:
-                continue
-            checked = {"amount": draft["amount"], "spent_on": draft["spent_on"], "reference": draft["reference"],
-                       "method": draft["method"], "payee": draft["payee"], "warnings": draft["warnings"]}
-        elif not entry["question"]:
+        text = pieces_text(review, entry["pieces"])
+        if text is None:
             continue
-        found.append(dict(entry, **checked, key=f"found-{len(found) + 1}"))
-    for group_key, name in known_payees(review, history or {}).items():
-        if group_key in parsed["payees"]:
-            parsed["payees"][group_key]["known_payee"] = name
-    return {"payees": parsed["payees"], "titles": parsed["titles"], "found": found,
+        entry = salvage_found(entry, text, today, default_day)
+        if entry is not None:
+            found.append(dict(entry, key=f"found-{len(found) + 1}"))
+    return {"payees": parsed["payees"], "titles": parsed["titles"],
+            "paid_to": paid_to(review, history or {}, parsed), "found": found,
             "attachments": parsed["attachments"], "ignored": parsed["ignored"],
             "source": source, "claude_failure": claude_failure}

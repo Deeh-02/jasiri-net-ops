@@ -69,6 +69,32 @@ Started 2026-11-15 at the owner's request, after Phase 6 was merged to `main`.
   fail (no credit, down), the same box is read by the app's own rules: lines under a payment are
   its invoice lines, other lines are cash lines ("fuel 2000"), and the screen says why the AI
   isn't there and to check any "more lines" on a row.
+- **Who a bank transfer went to, from the paste.** A bank-to-M-Pesa message only shows a masked
+  number. If the paste says who it was ("paid Gibson Ndunge"), the AI puts that name in Paid to,
+  even when a saved rule already gave the category. Failing that, the name used for that number
+  before is filled in. A name the message itself gives, or one the owner typed, is never
+  replaced.
+- **Edge cases in pastes, tested against the real AI.** 40 tricky pastes were run through
+  Claude. 15 of the first 28 passed. After these changes all 40 pass.
+  - The app now reads amounts written as "500 bob", "2,000/-", "Sh. 300", "2 thao",
+    "ngiri mbili", "elfu mbili mia tano" and "two thousand". It doesn't guess at unclear
+    words: "elfu kumi na tano" could be 15,000 or 10,005, so the owner is asked.
+  - "Fuel 1000, airtime 500" now reads: a comma after a number no longer trips the check.
+  - "3 fundis 500 each" is multiplied by the app, and only when words like "each", "per",
+    "@" or "kila" say so. "2 routers 6,000" stays 6,000.
+  - Days now read: "the 20th", "tarehe 18", "Nov 21", "last week Tuesday",
+    "yesterday morning", "jana jioni".
+  - A typed line saying "reversed" or "received" now goes to the AI. Only a message with a
+    transaction code is taken as a reversal or money in.
+  - Nothing the AI finds is dropped silently any more:
+    - an amount the app can't check becomes a "How much?" question;
+    - a day it can't read counts on the default day, with a warning;
+    - a code that isn't in the paste is left off.
+  - The AI asks when the amount needs sums (change given back) or is in another currency.
+    It leaves out refunds, failed payments, payments still to be made and personal
+    spending. It saves only the cost of a cash withdrawal.
+  - When Claude's prepaid credit runs out, the page now says so ("its account has run out
+    of credit") and DeepSeek answers.
 - Data fixed by hand the same day: expense UI9GX5KLMF (KSh 2,000, Derrick Weru) moved from
   11 Sep to 9 Nov 2026 at the owner's request, and the "Derrick Weru → Power & solar" rule
   deleted. Both are in `finance_audit_log`. No migration.

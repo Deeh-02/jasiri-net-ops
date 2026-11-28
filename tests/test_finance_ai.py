@@ -368,12 +368,41 @@ class TheCall(unittest.TestCase):
         self.assertIn("Claude failed (it declined)", str(raised.exception))
         self.assertIn("DeepSeek failed (the key or the account's credit needs checking)", str(raised.exception))
 
-    def test_a_find_that_fails_the_check_is_left_out_but_a_question_stays(self):
+    def test_a_find_whose_amount_fails_the_check_becomes_a_question(self):
         reply = {"found": [{"pieces": ["f1"], "amount_text": "2,400.00", "date_text": "03-11-2026"},
                            {"pieces": ["f1"], "amount_text": None, "question": "How much was it?"}]}
         with mock.patch.object(finance_ai.claude, "ask_json", return_value=json.dumps(reply)):
             found = finance_ai.suggest(review(ODD), "", CATEGORIES, TODAY)["found"]
-        self.assertEqual([(f["key"], f["amount"], f["question"]) for f in found], [("found-1", None, "How much was it?")])
+        self.assertEqual([(f["key"], f["amount"], f["question"], f["spent_on"]) for f in found],
+                         [("found-1", None, "How much was it? (The AI read \u201c2,400.00\u201d.)", date(2026, 11, 3)),
+                          ("found-2", None, "How much was it?", None)])
+
+    def test_a_day_the_app_cant_read_counts_on_the_default_day_with_a_warning(self):
+        items = review("paid fundi 1,200 sometime around mid-month")
+        reply = {"found": [{"pieces": ["f1"], "amount_text": "1,200", "date_text": "around mid-month", "code": "QQQ1234567"}]}
+        with mock.patch.object(finance_ai.claude, "ask_json", return_value=json.dumps(reply)):
+            found = finance_ai.suggest(items, "", CATEGORIES, TODAY, default_day=date(2026, 11, 14))["found"]
+        self.assertEqual((found[0]["amount"], found[0]["spent_on"], found[0]["date_text"], found[0]["code"]),
+                         (Decimal("1200"), date(2026, 11, 14), None, None))
+        self.assertEqual(len(found[0]["warnings"]), 2)
+
+    def test_so_much_each_is_multiplied_by_the_app(self):
+        items = review("paid 3 fundis 500 each for trenching yesterday")
+        reply = {"found": [{"pieces": ["f1"], "amount_text": "500", "count_text": "3", "date_text": "yesterday"}]}
+        with mock.patch.object(finance_ai.claude, "ask_json", return_value=json.dumps(reply)):
+            found = finance_ai.suggest(items, "", CATEGORIES, TODAY)["found"]
+        self.assertEqual((found[0]["amount"], found[0]["spent_on"]), (Decimal("1500"), date(2026, 11, 14)))
+        # A count that isn't written is not taken.
+        draft, why = finance_ai.verify_found({"amount_text": "500", "count_text": "4"}, "3 fundis 500 each", TODAY, TODAY)
+        self.assertEqual((draft, why), (None, "That count isn't in what was pasted."))
+
+    def test_a_count_with_nothing_saying_each_leaves_the_amount_as_the_total(self):
+        items = review("bought 2 routers 6,000 today")
+        reply = {"found": [{"pieces": ["f1"], "amount_text": "6,000", "count_text": "2", "date_text": "today"}]}
+        with mock.patch.object(finance_ai.claude, "ask_json", return_value=json.dumps(reply)):
+            found = finance_ai.suggest(items, "", CATEGORIES, TODAY)["found"]
+        self.assertEqual((found[0]["amount"], found[0]["count_text"]), (Decimal("6000"), None))
+        self.assertIn("taken as the total", found[0]["warnings"][0])
 
     def test_no_call_when_there_is_nothing_to_ask(self):
         # Already saved: nothing to categorise or title.
@@ -390,6 +419,35 @@ class TheCall(unittest.TestCase):
         with mock.patch.object(finance_ai.claude, "ask_json", return_value=json.dumps(reply)):
             result = finance_ai.suggest(items, "", CATEGORIES, TODAY)
         self.assertEqual(result["titles"], {"QA1BC2DE4G": "Motorbike fuel"})
+
+    def test_a_nameless_transfer_gets_who_was_paid_from_the_paste_then_history(self):
+        # A rule already gives this number's category; the owner wrote who it was.
+        bank_phone = BANK.replace("0*****9001", "+254**8687")
+        rules = {"BANK TO M-PESA +254**8687": {"category_id": 4, "kind": "operating"}}
+        items = finance_logic.build_review(read_paste(f"{bank_phone}\npaid Gibson Ndunge\n6 Nokia Routers", TODAY, "ai")[0],
+                                           [], rules, set(), CATEGORIES)
+        payment = next(i for i in items if i["status"] in ("ready", "needs_category"))
+        history = {"ACCOUNT +254**8687": [{"category": "Network equipment", "kind": "operating", "payments": 1,
+                                           "total": Decimal("5000"), "descriptions": [], "known_as": ["Gibson"]}]}
+        key = finance_ai.row_key(payment)
+        short_id = "t1" if payment["status"] == "ready" else "p1"
+        def ask(payee):
+            entry = ({"id": "t1", "title": "6 Nokia routers", "payee": payee} if short_id == "t1" else
+                     {"id": "p1", "category": "Network equipment", "kind": "capital", "description": "6 Nokia routers",
+                      "payee": payee, "why": "x", "confident": True})
+            reply = {"payees": [entry] if short_id == "p1" else [], "titles": [entry] if short_id == "t1" else [],
+                     "found": [], "attach": [{"piece": "f1", "to": short_id}, {"piece": "f2", "to": short_id}], "ignore": []}
+            with mock.patch.object(finance_ai.claude, "ask_json", return_value=json.dumps(reply)):
+                return finance_ai.suggest(items, "", CATEGORIES, TODAY, history)
+        self.assertEqual(ask("Gibson Ndunge")["paid_to"], {key: "Gibson Ndunge"})
+        self.assertEqual(ask(None)["paid_to"], {key: "Gibson"})
+
+    def test_a_name_the_message_gives_is_never_replaced(self):
+        reply = {"payees": [{"id": "p1", "category": "Other", "kind": "operating", "description": None,
+                             "payee": "Someone Else", "why": "x", "confident": False}],
+                 "titles": [], "found": [], "attach": [], "ignore": []}
+        with mock.patch.object(finance_ai.claude, "ask_json", return_value=json.dumps(reply)):
+            self.assertEqual(finance_ai.suggest(review(SEND), "", CATEGORIES, TODAY)["paid_to"], {})
 
 
 class PiecesThatBelongToAPayment(unittest.TestCase):
@@ -529,3 +587,56 @@ class MovingTheDay(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReadingAmountsAndDays(unittest.TestCase):
+    """The app's own reading of what the AI quotes."""
+
+    def test_amounts_however_written(self):
+        for text, value in (("500 bob", 500), ("2,000/-", 2000), ("Sh. 300", 300), ("Ksh.500", 500), ("1.5k", 1500),
+                            ("2 thao", 2000), ("15 thousand", 15000), ("ngiri mbili", 2000), ("thao mbili", 2000),
+                            ("elfu mbili mia tano", 2500), ("mia tano na hamsini", 550), ("elfu 2", 2000),
+                            ("two thousand five hundred", 2500), ("a thousand", 1000)):
+            self.assertEqual(finance_ai.read_amount(text), Decimal(value), text)
+
+    def test_unclear_words_are_not_guessed(self):
+        # 15,000 or 10,005: the owner is asked instead.
+        for text in ("elfu kumi na tano", "some money", "300 only"):
+            self.assertIsNone(finance_ai.read_amount(text), text)
+
+    def test_a_comma_after_a_number_is_punctuation(self):
+        self.assertTrue(finance_ai._quoted("1000", "fuel 1000, airtime 500"))
+        self.assertFalse(finance_ai._quoted("1", "fuel 1,500"))
+        self.assertFalse(finance_ai._quoted("2", "fuel 2k"))
+        self.assertTrue(finance_ai._quoted("ngiri mbili", "nilipeana ngiri  mbili kwa transport"))
+
+    def test_days_however_said(self):
+        today = date(2026, 11, 29)  # a Sunday
+        for text, day in (("the 20th", date(2026, 11, 20)), ("tarehe 18", date(2026, 11, 18)),
+                          ("the 30th", date(2026, 10, 30)), ("Nov 21", date(2026, 11, 21)),
+                          ("November 21st", date(2026, 11, 21)), ("last week Tuesday", date(2026, 11, 17)),
+                          ("Tuesday last week", date(2026, 11, 17)), ("yesterday morning", date(2026, 11, 28)),
+                          ("jana jioni", date(2026, 11, 28)), ("last night", date(2026, 11, 28)),
+                          ("dec 5", date(2025, 12, 5))):
+            self.assertEqual(finance_ai.resolve_day(text, today), day, text)
+        self.assertIsNone(finance_ai.resolve_day("500", today))
+
+    def test_a_typed_reversed_or_received_goes_to_the_ai(self):
+        items = review("KPLC token payment got reversed so I paid again 2,000 today\nclient paid me, received Ksh 3,000")
+        self.assertEqual([i["status"] for i in items], ["unrecognised", "unrecognised"])
+
+
+class ClaudeOutOfCredit(unittest.TestCase):
+    def test_an_empty_balance_is_named_not_called_an_error(self):
+        import anthropic
+        response = mock.Mock(status_code=400, headers={})
+        error = anthropic.BadRequestError("Your credit balance is too low to access the Anthropic API.",
+                                          response=response, body=None)
+        client = mock.Mock()
+        client.messages.create.side_effect = error
+        with mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "x"}), \
+             mock.patch.object(claude, "_client", return_value=client):
+            with self.assertRaises(claude.ClaudeError) as caught:
+                claude.ask_json("s", "u", {})
+        self.assertEqual(caught.exception.kind, "no_credit")
+        self.assertEqual(finance_ai._FAILURE_TEXT["no_credit"], "its account has run out of credit")

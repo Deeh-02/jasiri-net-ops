@@ -442,6 +442,7 @@ async function requestSuggestions() {
         const choice = asked.choices[key];
         if (choice && !choice.description) choice.description = title;
     }
+    applyPaidTo(asked, data.paid_to);
     // Expenses the AI found in words: each becomes a row of its own. Its
     // amount was checked against the paste by the server; one with no amount
     // carries the AI's question instead.
@@ -455,7 +456,8 @@ async function requestSuggestions() {
             category_id: found.category_id || null, kind: found.kind || "operating", payee: found.payee || "",
             description: found.title || "", remember: false, skip: false, ai_suggested: !!found.category_id,
             aiMark: found.category_id ? { category_id: found.category_id, kind: found.kind, confident: true } : null,
-            found: { pieces: found.pieces, amount_text: found.amount_text, date_text: found.date_text,
+            found: { pieces: found.pieces, amount_text: found.amount_text, count_text: found.count_text || null,
+                     date_text: found.date_text,
                      code: found.code, method: found.method },
         };
     }
@@ -473,9 +475,20 @@ function applySuggestion(choice, suggestion, { again = false } = {}) {
                             aiMark: { category_id: suggestion.category_id, kind: suggestion.kind,
                                       why: suggestion.why, confident: suggestion.confident } });
     if (suggestion.description && !again) choice.description = suggestion.description;
-    // Who a nameless bank transfer went to, from what the user called that
-    // number before (worked out by the server from saved expenses).
-    if (suggestion.known_payee && !choice.payee) choice.payee = suggestion.known_payee;
+}
+
+// Who a nameless bank transfer went to, by row key (a group key, or a
+// rule-filled payment's own key): what the paste says, else what the user
+// called that number before. A name the user typed is kept.
+function applyPaidTo(asked, paidTo) {
+    for (const [rowKey, name] of Object.entries(paidTo || {})) {
+        for (const item of asked.items) {
+            const onRow = item.status === "needs_category" ? item.group_key === rowKey
+                        : item.status === "ready" && item.key === rowKey;
+            const choice = asked.choices[item.key];
+            if (onRow && choice && !choice.payee) choice.payee = name;
+        }
+    }
 }
 
 // What the user typed on each card, by group key, sent with every question.
@@ -509,6 +522,7 @@ async function askAgain(groupKey) {
     for (const item of asked.items.filter(i => i.status === "needs_category" && i.group_key === groupKey)) {
         if (suggestion) applySuggestion(asked.choices[item.key], suggestion, { again: true });
     }
+    applyPaidTo(asked, data.paid_to);
     asked.ai = { state: "done", source: data.source, claudeFailure: data.claude_failure };
     renderReview();
 }
@@ -632,7 +646,8 @@ function reviewDetailHtml(row, choice) {
     if (details.length) parts.push(`<pre class="fin-exp-ai-source">${esc(details.join("\n"))}</pre>`);
     const pieces = attachedPieces(row);
     if (pieces.length) {
-        parts.push(`<p>${SPARKLE} The AI says these lines from the paste belong to this payment (a tax line in them is read when you save):</p>`);
+        const hasTax = pieces.some(p => /\b(tax|vat)\b/i.test(p.source_message || ""));
+        parts.push(`<p>${SPARKLE} The AI read these lines from the paste as part of this payment${hasTax ? " (its tax line is saved with it)" : ""}:</p>`);
         parts.push(pieces.map(p => `<div class="fin-exp-rv-piece"><pre class="fin-exp-ai-source">${esc(p.source_message)}</pre>
             <button type="button" class="fin-exp-rv-detach" data-detach="${esc(p.key)}">not part of this</button></div>`).join(""));
     }
@@ -738,7 +753,8 @@ function onReviewChange(e) {
     // text the server checks the expense against.
     if (field === "answer") {
         const item = row.items[0], choice = review.choices[item.key];
-        Object.assign(choice.found, { answer: value, amount_text: String(value).trim() });
+        // The owner's answer is the whole amount: no "each" count applies.
+        Object.assign(choice.found, { answer: value, amount_text: String(value).trim(), count_text: null });
         item.amount = typedAmount(value);
         renderSaveSummary();
         return;
