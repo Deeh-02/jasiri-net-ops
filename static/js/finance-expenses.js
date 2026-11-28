@@ -580,7 +580,7 @@ function renderReview() {
     if (reviewRows.length) {
         parts.push(`
             <div class="table-scroll"><table class="fin-exp-rv-table">
-                <thead><tr><th>Date</th><th>Title</th><th>Paid to</th><th class="num">Amount</th><th>Category</th><th></th></tr></thead>
+                <thead><tr><th>Date</th><th class="fin-exp-title-col">Title</th><th>Paid to</th><th class="num">Amount</th><th>Category</th><th></th></tr></thead>
                 <tbody>${reviewRows.map(reviewRowHtml).join("")}</tbody>
             </table></div>`);
     }

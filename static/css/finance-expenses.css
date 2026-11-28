@@ -419,3 +419,10 @@
 .fin-exp-nowrap {
     white-space: nowrap;
 }
+
+/* The title is what a row is about: it gets the most room in the expense
+   list and the review (owner, 2026-11-28). */
+.fin-exp-title-col {
+    width: 32%;
+    min-width: 300px;
+}
