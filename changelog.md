@@ -108,6 +108,20 @@ Started 2026-11-15 at the owner's request, after Phase 6 was merged to `main`.
   - **Fill in myself** opens a small form (amount, day, paid by, paid to, title, category),
     pre-filled where the AI could check the figures. Anything under "Not saved" has it too,
     so it also works in manual mode.
+- **A line in the paste that answers the question is used.** "This was Petty cash" under a
+  "You have received Ksh5,000.00 from KCB" message is now one expense: KSh 5,000 petty cash,
+  filed like the 7 Oct one (Other). The AI doesn't ask, and doesn't treat the line as a note
+  about the whole batch. Fuliza messages: only the interest is an expense, never the Fuliza
+  amount.
+- **The AI reads your paste as you wrote it.** Before, it only saw the paste cut into parts
+  (the payments the app read, and numbered loose lines). Now it also gets the whole text
+  exactly as written (phone numbers and balances still removed) and reads that first, the
+  way a person would. It then answers about the parts the app can check. Swahili, Sheng,
+  lines in any order, notes above or below: "boda ya jana 300" is KSh 300 yesterday.
+- The Add box is lighter: "What did you spend?", examples written the way you'd write them,
+  a one-line hint, and a quiet "Anything without a day counts on …".
+- `tools/finance_ai_eval.py`: 51 cases (Sheng, lines out of order, a mixed paste), 51/51 on
+  DeepSeek.
 - **One message, several expenses, no loss.** A code is saved once, so when one message paid
   for several expenses the later ones are saved as CODE-2, CODE-3 (as fees are CODE-FEE).
   Before this, the second one would have been skipped as "already saved".

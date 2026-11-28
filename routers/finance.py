@@ -253,7 +253,7 @@ def suggest_expenses(body: SuggestExpenses, current_user: dict = Depends(require
     try:
         result = finance_ai.suggest(review, body.note, categories, review_day, history, examples,
                                     body.what_for, body.only, default_day=body.cash_date or review_day,
-                                    answers=body.answers)
+                                    answers=body.answers, paste="\n".join(t for t in (body.messages, body.cash) if t))
     except finance_ai.Unavailable as failure:
         return {"enabled": True, "error": str(failure)}
     return _plain(dict(result, enabled=True))

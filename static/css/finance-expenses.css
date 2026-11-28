@@ -430,10 +430,18 @@
     text-decoration: underline;
 }
 
-/* Add expenses: the date box sits under the one big box. */
+/* Add expenses: one quiet line under the big box, for lines with no day. */
 .fin-exp-date-field {
+    display: flex;
+    align-items: center;
+    gap: 8px;
     margin: 4px 0 12px;
-    max-width: 260px;
+    font-size: 12.5px;
+    color: var(--text-dim);
+}
+
+.fin-exp-date-field input {
+    width: auto;
 }
 
 /* A question the AI asks about an expense it found (e.g. "How much?"). */

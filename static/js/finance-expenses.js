@@ -334,7 +334,7 @@ async function loadAiSetting() {
     const res = await fetch("/finance/settings", { headers: authHeaders() }).catch(() => null);
     aiEnabled = !!(res && res.ok && (await res.json()).ai_enabled);
     document.getElementById("fin-exp-box-hint").textContent = aiEnabled
-        ? "The AI reads it like an assistant would: messages, invoice lines, notes, or plain words like \"gave Derrick 1,500 cash for fuel yesterday\". Amounts and dates are checked against what you wrote; nothing is saved until you've checked it."
+        ? "The AI works it out and asks if it isn't sure. Nothing is saved until you've looked."
         : "AI is off: M-Pesa and bank messages are read as they are, and other lines as cash, one per line, like \"fuel 2000\".";
 }
 

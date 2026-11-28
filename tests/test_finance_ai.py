@@ -800,3 +800,12 @@ class OneCodeSeveralExpenses(unittest.TestCase):
         found = {"found-1": {"found": {"pieces": [], "amount_text": "500", "code": "QA1BC2DE4G", "said": "500 QA1BC2DE4G"}}}
         updated, problems = finance_ai.apply_found(items, found, TODAY, TODAY)
         self.assertEqual((problems, updated[-1]["reference"]), ({}, "QA1BC2DE4G-2"))
+
+
+class TheWholePaste(unittest.TestCase):
+    def test_the_paste_goes_as_written_without_numbers_or_balances(self):
+        paste = f"{SEND}\nthat was for the routers, call me on 0712345678"
+        payload, _ = finance_ai.build_request(review(paste), "", CATEGORIES, paste=paste)
+        self.assertIn("that was for the routers", payload["paste"])
+        self.assertNotIn("0712345678", payload["paste"])
+        self.assertNotIn("0700000002", payload["paste"])

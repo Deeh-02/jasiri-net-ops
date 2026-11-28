@@ -132,6 +132,17 @@ CASES = {
                                  "16% VAT KSh752.00\nTotal KSh5,452.00\npaid by card today",
                            rows=[(5452, TODAY)], note="one expense, the total"),
 
+    # Written however the owner writes
+    "sheng_mix": dict(paste="nimelipa fundi wa mbao 800 leo\nboda ya jana 300\nairtime ya 1k leo",
+                      rows=[(800, TODAY), (300, YESTERDAY), (1000, TODAY)]),
+    "out_of_order": dict(paste="for the Mwiki site\n" + send_money(5, "2,400.00", "PETER OTIENO", D26)
+                         + "\nalso 600 cash for his lunch same day",
+                         rows=[(2400, D26), (600, TODAY)], alts=[[(2400, D26), (600, D26)], [(2400, D26), (600, TODAY)]],
+                         note="'same day' may count on the message's day"),
+    "placeholder_example": dict(paste=send_money(6, "6,728.00", "HOSTPINNACLE", D25)
+                                + "\nthat one was the SMS sender ID\ngave Derrick 1,500 for fuel jana, and 2k KPLC token today",
+                                rows=[(6728, D25), (1500, YESTERDAY), (2000, TODAY)]),
+
     # Messages next to the owner's words
     "sms_and_words_same_payment": dict(paste=send_money(1, "6,000.00", "JOHN KAMAU", D25)
                                        + "\npaid John 6k for the routers",
@@ -172,6 +183,9 @@ CASES = {
     "money_from_bank_alone": dict(paste=f"TKRGX3HRGC Confirmed.You have received Ksh5,000.00 from KCB 1 501901 on "
                                         f"{mpesa_date(D27)} at 9:19 PM", rows=[], asks=1,
                                   note="pasted here, so probably spent: ask what it paid for"),
+    "money_from_bank_with_note": dict(paste=f"TKRGX3HRGD Confirmed.You have received Ksh5,000.00 from KCB 1 501901 on "
+                                            f"{mpesa_date(D27)} at 9:19 PM\nThis was Petty cash",
+                                      rows=[(5000, D27)], asks=0, note="the note already answers: no question"),
     "real_money_in": dict(paste=f"TKAA11BB22 Confirmed. You have received Ksh1,500.00 from JANE DOE 0700000000 on "
                                 f"{mpesa_date(D27)} at 9:00 AM New M-PESA balance is Ksh4,500.00.", rows=[]),
     "real_reversal": dict(paste="TKBB22CC33 Confirmed. Transaction TKCC33DD44 has been reversed. "
@@ -219,7 +233,8 @@ def _run(name):
     history, examples = finance_expenses.ai_context(finance_ai.history_keys(review), finance_ai.masked_accounts(review))
     started = time.time()
     try:
-        result = finance_ai.suggest(review, "", categories, TODAY, history, examples, {}, None, default_day=TODAY)
+        result = finance_ai.suggest(review, "", categories, TODAY, history, examples, {}, None, default_day=TODAY,
+                                    paste=CASES[name]["paste"])
     except finance_ai.Unavailable as failure:
         return name, None, str(failure), [], 0
     return name, review, result, list(_local.turned_down), time.time() - started

@@ -100,6 +100,13 @@ money paid out: M-Pesa and bank messages, invoice lines, WhatsApp notes, plain w
 the way a sharp assistant would. Reply with one JSON object only, no other text.
 
 You get:
+- "paste": everything the owner pasted or typed, exactly as they wrote it (phone numbers and \
+balances removed). Read it first, the way a sharp assistant reads a message from their \
+boss: what was paid, to whom, for what, and what the owner is telling you. Lines may be \
+messages, invoice lines, notes, answers, slang, Swahili or Sheng, in any order and any \
+format. The rest of the input is the same paste cut into parts the app can check (the \
+payments it read, and every other piece with an id); answer about those parts, but \
+understand them from the paste as a whole.
 - "categories": the only allowed category names.
 - "examples": the owner's own recent expenses, newest first, as they categorised them. \
 They show this business's habits (what counts as "Network equipment" rather than "Spares \
@@ -180,14 +187,22 @@ pasted here (a transfer from their bank, a withdrawal, cash from someone) usuall
 they spent it: ask what they paid with it ("You received KSh 5,000 from KCB on 27 Nov: \
 what did you pay with it?"), unless it is plainly a customer paying them (ignore that). \
 Ask too when a line clearly matters but you can't tell what it is. Ask only what you \
-can't work out.
+can't work out: if another piece of the paste already says what the money was ("This was \
+Petty cash", "used it for fuel" next to "You have received Ksh5,000.00 from KCB"), that \
+is the owner's answer. Put both pieces in one found expense (the amount and day from the \
+message, the title and category from the words, following how the examples file such \
+things) and don't ask. A note can only be "about the whole batch" when the batch has \
+more than one payment; next to a single message, it is about that message.
 A piece may carry "owner_said": the owner's own answer about it. It outranks everything \
 else: use it to put the piece in found (its amount and day may be in the answer) or \
 ignore, and don't ask about it again.
 A payment message the app couldn't read that shows a transaction cost: the cost is its \
 own expense (category for M-Pesa or bank charges), as the app does for messages it reads. \
 Cash withdrawn at an agent or ATM is not an expense itself (the money just became cash), \
-only its cost is, unless the words say what the cash paid for. Words that repeat a payment \
+only its cost is, unless the words say what the cash paid for. A Fuliza message ("Fuliza \
+M-PESA amount is Ksh 450.00. Interest charged Ksh 4.50") is an overdraft that topped up a \
+payment shown in its own message: only the interest or access fee is an expense, never \
+the Fuliza amount or the outstanding total, and there is nothing to ask. Words that repeat a payment \
 the app already read ("paid John 6k for the routers" under John's message) are detail \
 for it (attach), not a second expense. Something clearly personal (school fees, \
 groceries for home) is not a business expense: ignore it and say so.
@@ -371,7 +386,11 @@ def _title_requests(review, history, categories):
     return requests
 
 
-def build_request(review, note, categories, history=None, examples=None, what_for=None, only=None, answers=None):
+MAX_PASTE_SENT = 8000
+
+
+def build_request(review, note, categories, history=None, examples=None, what_for=None, only=None, answers=None,
+                  paste=None):
     """(payload sent to the AI, id -> group key / item key). Payees are the
     'needs_category' review groups; pieces are everything the app couldn't
     read (finance_messages.read_paste in "ai" mode leaves them all to it).
@@ -379,7 +398,8 @@ def build_request(review, note, categories, history=None, examples=None, what_fo
     (a group key), just that one group is asked about again, after the owner
     typed what it was for on its card. With `answers` ({piece key: what the
     owner said}), just those pieces are asked about again, each with the
-    owner's answer ("owner_said")."""
+    owner's answer ("owner_said"). `paste` is the whole text as the owner
+    wrote it, sent too (scrubbed) so the AI reads it as a whole."""
     payees, ids = [], {}
     groups = _payee_groups(review, history or {}, what_for or {})
     if only is not None or answers:
@@ -418,6 +438,7 @@ def build_request(review, note, categories, history=None, examples=None, what_fo
             entry["lines_below"].append(piece["text"][:200])
 
     payload = {
+        "paste": scrub(paste or "")[:MAX_PASTE_SENT] or None,
         "categories": [c["name"] for c in categories if c.get("is_active", True)],
         "examples": [_example(row) for row in (examples or [])],
         "payees": payees,
@@ -1190,7 +1211,7 @@ def row_items(review, parsed):
 
 
 def suggest(review, note, categories, today, history=None, examples=None, what_for=None, only=None,
-            default_day=None, answers=None):
+            default_day=None, answers=None, paste=None):
     """One question for the whole paste (to Claude, or DeepSeek if Claude
     fails). Returns
       {'payees': ..., 'titles': ..., 'paid_to': {row key: name}, 'attachments': ..., 'ignored': ...,
@@ -1206,7 +1227,7 @@ def suggest(review, note, categories, today, history=None, examples=None, what_f
     with it; the page sends the quotes back on save, where they are checked
     again. Raises Unavailable."""
     default_day = default_day or today
-    payload, ids = build_request(review, note, categories, history, examples, what_for, only, answers)
+    payload, ids = build_request(review, note, categories, history, examples, what_for, only, answers, paste)
     if not has_work(payload):
         return {"payees": {}, "titles": {}, "paid_to": {}, "items": {}, "asks": {}, "found": [], "attachments": {}, "ignored": {},
                 "source": None, "claude_failure": None}
