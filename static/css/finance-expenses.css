@@ -134,6 +134,12 @@
     min-width: 220px;
 }
 
+/* What the user says a payment was for: the widest box, the best clue. */
+.fin-exp-what-for {
+    min-width: 260px;
+    flex: 1 1 260px;
+}
+
 .fin-exp-ready .fin-exp-payee-input {
     min-height: 34px;
     padding-top: 4px;
@@ -339,7 +345,8 @@
 
 @media (max-width: 760px) {
     .fin-exp-group-controls select.control,
-    .fin-exp-payee-input {
+    .fin-exp-payee-input,
+    .fin-exp-what-for {
         min-width: 0;
         flex: 1 1 100%;
     }

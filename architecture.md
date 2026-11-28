@@ -2249,7 +2249,13 @@ many kinds of work (2026-11-28: a supplier rule had filed one such person
 under Power & solar for good): each payment to a person is its own review
 group (`finance_logic.review_group_key`, sent to the page as `group_key`),
 Remember starts off for people, and the AI marks a suggestion "best guess"
-(`confident: false`) when the history is spread and the note says nothing.
+(`confident: false`) when the history is spread and the note says nothing. A bank transfer has no
+name, so its history is found by the masked number it went to (`to_account`,
+matched in saved `source_message`s whatever the number of stars), and the
+name the owner used for that number fills "Who was paid"
+(`finance_ai.known_payees`, from saved data, not the AI). Each review card has
+"What was it for?": changing it asks again about that one group (`only`,
+with `what_for`), replacing only a category the AI itself had filled.
 
 **Privacy.** Phone numbers and balances are scrubbed from everything sent
 (`scrub`); an account goes only when it looks like a code, not a phone

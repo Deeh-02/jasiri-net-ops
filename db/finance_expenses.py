@@ -5,10 +5,13 @@ several db/finance_*.py files split by concern, the same shape as Inventory.
 Nothing here is ever deleted: a wrong expense is voided with a reason, and
 every change is written to finance_audit_log.
 """
+import re
+
 from psycopg2 import errors
 from psycopg2.extras import Json
 
 from db.connection import db_cursor, utc_iso
+from db.finance_messages import account_history_key
 
 
 class FinanceNotSetUp(Exception):
@@ -276,12 +279,25 @@ def recent_monthly_expenses(before_month, months=3):
 _PAYEE_KEY_SQL = "upper(btrim(rtrim(regexp_replace(btrim(e.payee), '\\s+', ' ', 'g'), '.')))"
 
 
-def ai_context(payee_keys, example_count=150):
+def masked_account_pattern(masked):
+    """A PostgreSQL regex finding a masked number in saved messages, however
+    many stars the bank used: '+254**8687' -> matches '+254*****8687' too.
+    None if it isn't a masked number."""
+    found = re.fullmatch(r"(.*?)\*+(\d{3,})", masked or "")
+    if not found or not found[1]:
+        return None
+    return f"(^|[^0-9]){re.escape(found[1])}\\*+{found[2]}([^0-9]|$)"
+
+
+def ai_context(payee_keys, masked_accounts=(), example_count=150):
     """What the AI suggestions learn from, over one connection: the owner's
     own past choices.
-      history   {payee_key: [{category, kind, payments, total, descriptions}]}
+      history   {payee_key: [{category, kind, payments, total, descriptions, known_as}]}
                 how each payee in this paste was categorised before, the
-                category used most first;
+                category used most first. A bank transfer has no name, so it
+                is found by the masked number it went to, in the saved
+                messages, under account_history_key(number); known_as is
+                who the owner said those payments went to;
       examples  the latest live expenses (payee, category, kind, description,
                 amount), newest first, so the AI follows the owner's habits.
     Voided expenses are left out of both."""
@@ -303,7 +319,28 @@ def ai_context(payee_keys, example_count=150):
             )
             for key, category, kind, payments, total, descriptions in cur.fetchall():
                 history.setdefault(key, []).append({"category": category, "kind": kind, "payments": payments,
-                                                    "total": total, "descriptions": descriptions or []})
+                                                    "total": total, "descriptions": descriptions or [], "known_as": []})
+        for masked in masked_accounts:
+            pattern = masked_account_pattern(masked)
+            if pattern is None:
+                continue
+            cur.execute(
+                """
+                SELECT c.name, e.kind, count(*), sum(e.amount),
+                       (array_agg(e.description ORDER BY e.spent_on DESC)
+                            FILTER (WHERE e.description IS NOT NULL))[1:3],
+                       array_remove(array_agg(DISTINCT e.payee), NULL)
+                FROM expenses e JOIN expense_categories c ON c.id = e.category_id
+                WHERE e.voided_at IS NULL AND e.source_message ~ %s
+                GROUP BY 1, 2
+                ORDER BY 3 DESC
+                """,
+                (pattern,),
+            )
+            for category, kind, payments, total, descriptions, known_as in cur.fetchall():
+                history.setdefault(account_history_key(masked), []).append(
+                    {"category": category, "kind": kind, "payments": payments, "total": total,
+                     "descriptions": descriptions or [], "known_as": known_as or []})
         cur.execute(
             """
             SELECT e.payee, c.name, e.kind, e.description, e.amount

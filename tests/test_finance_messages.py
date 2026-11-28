@@ -149,6 +149,19 @@ class CashLines(unittest.TestCase):
         self.assertEqual(read_cash_line("fuel")["status"], "unrecognised")
         self.assertEqual(read_cash_line("2000")["status"], "unrecognised")
 
+    def test_a_small_lone_number_is_a_count_not_money(self):
+        r = read_cash_line("5 Nokia routers")
+        self.assertEqual(r["status"], "unrecognised")
+        self.assertIn("count or the money", r["reason"])
+        self.assertEqual(read_cash_line("parking 50")["status"], "unrecognised")
+        self.assertEqual(read_cash_line("parking ksh 50")["amount"], Decimal("50"))
+        self.assertEqual(read_cash_line("tea 50/=")["amount"], Decimal("50"))
+        self.assertEqual(read_cash_line("fuel 100")["amount"], Decimal("100"))
+
+    def test_a_bank_transfer_keeps_the_masked_number_it_went_to(self):
+        self.assertEqual(read_message(BANK_PHONE, TODAY)["to_account"], "+254*****0002")
+        self.assertIsNone(read_message(SEND, TODAY)["to_account"])
+
     def test_unknown_words_have_no_category(self):
         self.assertIsNone(read_cash_line("lunch 300")["keyword_category"])
 

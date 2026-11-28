@@ -26,6 +26,13 @@ Started 2026-11-15 at the owner's request, after Phase 6 was merged to `main`.
   message names the month it switched to. Cash lines start on the month you're viewing.
 - **The edit box can move the day an expense counts on**, written out in words so 11/09 can't be
   misread. The change is logged; the original message keeps the real date.
+- **Bank transfers are recognised by their masked number.** A transfer with no name (e.g. to
+  `+254**8687`) is matched to earlier saved payments to the same number, so the AI sees what they
+  were for, and "Who was paid" fills with the name you used before (worked out by the app).
+- **"What was it for?" on each card.** Typing it (e.g. "5 Nokia routers") asks the AI again about
+  that one payment and saves the words as its description.
+- **A lone cash number under KSh 100 must be marked** ("parking ksh 50"): "5 Nokia routers" in the
+  cash box had been read as a KSh 5 expense. The cash box now says it's for money paid in cash only.
 - Data fixed by hand the same day: expense UI9GX5KLMF (KSh 2,000, Derrick Weru) moved from
   11 Sep to 9 Nov 2026 at the owner's request, and the "Derrick Weru → Power & solar" rule
   deleted. Both are in `finance_audit_log`. No migration.

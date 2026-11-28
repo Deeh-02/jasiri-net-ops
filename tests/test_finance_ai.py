@@ -75,6 +75,27 @@ class WhatIsSent(unittest.TestCase):
         self.assertEqual(payload["examples"][0]["amount"], "3000.00")
         self.assertNotIn("0712345678", json.dumps(payload))
 
+    def test_a_nameless_bank_transfer_is_looked_up_by_its_masked_number(self):
+        bank_phone = BANK.replace("0*****9001", "+254**8687")
+        items = review(bank_phone)
+        self.assertEqual(finance_ai.masked_accounts(items), ["+254**8687"])
+        history = {"ACCOUNT +254**8687": [{"category": "Network equipment", "kind": "operating", "payments": 2,
+                                           "total": Decimal("7000"), "descriptions": ["3 Nokia routers"],
+                                           "known_as": ["A/c +254**8687", "Gibson Ndunge"]}]}
+        payload, _ = finance_ai.build_request(items, "", CATEGORIES, history, [])
+        sent = payload["payees"][0]["history"][0]
+        self.assertEqual((sent["descriptions"], sent["known_as"]), (["3 Nokia routers"], ["Gibson Ndunge"]))
+        self.assertNotIn("8687", json.dumps(payload))
+        self.assertEqual(finance_ai.known_payees(items, history), {items[0]["group_key"]: "Gibson Ndunge"})
+
+    def test_what_the_owner_typed_on_a_card_is_sent_and_only_narrows_the_question(self):
+        items = review(f"{SEND}\n{TILL}\n{ODD}")
+        payload, ids = finance_ai.build_request(items, "", CATEGORIES, what_for={"QA1BC2DE6J": "5 Nokia routers"},
+                                                only="QA1BC2DE6J")
+        self.assertEqual([p["what_for"] for p in payload["payees"]], ["5 Nokia routers"])
+        self.assertEqual(payload["messages"], [])
+        self.assertEqual(ids, {"p1": "QA1BC2DE6J"})
+
     def test_history_is_looked_up_for_named_payees_only(self):
         self.assertEqual(finance_ai.history_keys(review(f"{SEND}\n{BANK}\n{TILL}", cash="lunch 300")),
                          ["JANE DOE", "SAMPLE PETROLEUM LIMITED"])
@@ -292,6 +313,18 @@ class TheCall(unittest.TestCase):
         chat.assert_not_called()
 
 
+class MaskedNumbers(unittest.TestCase):
+    def test_a_masked_number_matches_however_many_stars(self):
+        import re
+        from db import finance_expenses
+        pattern = finance_expenses.masked_account_pattern("+254**8687")
+        # PostgreSQL's regex syntax here is plain enough for Python's to agree.
+        for text, expected in (("to A/c +254*****8687 on", True), ('vendor "+254**8687 Gibson"', True),
+                               ("+254**86871", False), ("+254**1234", False)):
+            self.assertEqual(bool(re.search(pattern, text)), expected, text)
+        self.assertIsNone(finance_expenses.masked_account_pattern("Gibson"))
+
+
 class Switch(unittest.TestCase):
     def test_off_unless_switched_on_and_a_key_is_set(self):
         for flag, anthropic_key, deepseek_key, expected in (("", "x", "x", False), ("true", "", "", False),
@@ -330,8 +363,8 @@ class SuggestEndpoint(unittest.TestCase):
              mock.patch.object(api.finance_expenses, "ai_context", return_value=(history, ["example"])) as context, \
              mock.patch.object(api.finance_ai, "suggest", return_value={"payees": {}, "readings": {}}) as suggest:
             api.suggest_expenses(body, current_user=self.ADMIN)
-        context.assert_called_once_with(["SAMPLE PETROLEUM LIMITED"])
-        self.assertEqual(suggest.call_args.args[4:], (history, ["example"]))
+        context.assert_called_once_with(["SAMPLE PETROLEUM LIMITED"], [])
+        self.assertEqual(suggest.call_args.args[4:], (history, ["example"], {}, None))
 
 
 

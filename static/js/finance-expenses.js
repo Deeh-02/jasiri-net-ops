@@ -398,13 +398,7 @@ async function requestSuggestions() {
     for (const item of asked.items) {
         const suggestion = item.status === "needs_category" ? data.payees[item.group_key] : null;
         const choice = asked.choices[item.key];
-        // Never overwrite a category the user has already picked.
-        if (!suggestion || !choice || choice.category_id) continue;
-        Object.assign(choice, { category_id: suggestion.category_id, kind: suggestion.kind, ai_suggested: true,
-                                aiMark: { category_id: suggestion.category_id, kind: suggestion.kind,
-                                          why: suggestion.why, confident: suggestion.confident } });
-        if (suggestion.description) choice.description = suggestion.description;
-        suggestedGroups.add(item.group_key);
+        if (suggestion && choice && applySuggestion(choice, suggestion)) suggestedGroups.add(item.group_key);
     }
     for (const [key, reading] of Object.entries(data.readings || {})) {
         asked.readings[key] = reading;
@@ -418,10 +412,61 @@ async function requestSuggestions() {
     renderReview();
 }
 
+// Fills one choice from an AI suggestion. A category the user picked is never
+// overwritten; with `again` (the user typed what the payment was for), one
+// the AI filled earlier is, and the user's own words are kept.
+function applySuggestion(choice, suggestion, { again = false } = {}) {
+    if (choice.category_id && !(again && choice.ai_suggested)) return false;
+    Object.assign(choice, { category_id: suggestion.category_id, kind: suggestion.kind, ai_suggested: true,
+                            aiMark: { category_id: suggestion.category_id, kind: suggestion.kind,
+                                      why: suggestion.why, confident: suggestion.confident } });
+    if (suggestion.description && !again) choice.description = suggestion.description;
+    // Who a nameless bank transfer went to, from what the user called that
+    // number before (worked out by the server from saved expenses).
+    if (suggestion.known_payee && !choice.payee) choice.payee = suggestion.known_payee;
+    return true;
+}
+
+// What the user typed on each card, by group key, sent with every question.
+function typedWhatFor() {
+    const whatFor = {};
+    for (const [groupKey, members] of needsGroups()) {
+        const text = (review.choices[members[0].key].whatForTyped || "").trim();
+        if (text) whatFor[groupKey] = text;
+    }
+    return whatFor;
+}
+
+// The user said what one payment was for: ask about that card again.
+async function askAgain(groupKey) {
+    if (!aiEnabled) return;
+    const asked = review;
+    asked.ai = { state: "asking", one: true };
+    renderReview();
+    const res = await fetch("/finance/expenses/suggest", {
+        method: "POST", headers: authHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ ...asked.text, note: asked.note, what_for: typedWhatFor(), only: groupKey }),
+    }).catch(() => null);
+    if (review !== asked) return;
+    const data = res && res.ok ? await res.json() : null;
+    if (!data || data.error || !data.enabled) {
+        asked.ai = { state: "error", text: data?.error || "AI suggestions aren't available right now." };
+        renderReview();
+        return;
+    }
+    const suggestion = data.payees[groupKey];
+    let changed = false;
+    for (const item of asked.items.filter(i => i.status === "needs_category" && i.group_key === groupKey)) {
+        if (suggestion && applySuggestion(asked.choices[item.key], suggestion, { again: true })) changed = true;
+    }
+    asked.ai = { state: "done", count: changed ? 1 : 0, source: data.source, claudeFailure: data.claude_failure };
+    renderReview();
+}
+
 function aiStatusHtml() {
     const ai = review.ai;
     if (!ai) return "";
-    if (ai.state === "asking") return `<p class="fin-exp-ai-status" role="status">${SPARKLE} Asking Claude for suggestions, from what you chose before…</p>`;
+    if (ai.state === "asking") return `<p class="fin-exp-ai-status" role="status">${SPARKLE} ${ai.one ? "Asking Claude again about that payment…" : "Asking Claude for suggestions, from what you chose before…"}</p>`;
     if (ai.state === "error") return `<p class="fin-exp-ai-status">${esc(ai.text)} Pick categories yourself; nothing else changes.</p>`;
     // When DeepSeek stood in, say why: Claude's key or credit may need a look.
     const from = ai.source === "DeepSeek" ? ` by DeepSeek (Claude couldn't answer: ${esc(ai.claudeFailure)})` : " by Claude";
@@ -509,13 +554,14 @@ function renderReview() {
                     ${choice.aiMark ? `<span class="fin-exp-ai-tag ${choice.aiMark.confident ? "" : "is-guess"}" data-ai-tag title="Suggested by AI: check it" ${choice.ai_suggested ? "" : "hidden"}>${SPARKLE} ${choice.aiMark.confident ? "suggested" : "best guess"}</span>` : ""}
                     <span class="muted">· ${members.length} payment${members.length === 1 ? "" : "s"} · ${money(total)}</span>
                     ${first.account ? `<div class="cell-sub">Account ${esc(first.account)}</div>` : ""}
-                    ${choice.aiMark && choice.description ? `<div class="cell-sub">${SPARKLE} ${esc(choice.description)}</div>` : ""}
                     ${choice.aiMark?.why ? `<div class="cell-sub">Why: ${esc(choice.aiMark.why)}</div>` : ""}
                 </div>
                 <ul class="fin-exp-group-rows">${members.map(m => `<li>${itemLine(m)}</li>`).join("")}</ul>
                 <div class="fin-exp-group-controls">
                     <input type="text" class="control fin-exp-payee-input" data-group-field="payee" maxlength="120" value="${esc(choice.payee)}"
                         placeholder="${first.payee ? "Who was paid" : "Who was paid (optional)"}" aria-label="Who was paid">
+                    <input type="text" class="control fin-exp-what-for" data-group-field="description" maxlength="300"
+                        value="${esc(choice.description || "")}" placeholder="What was it for? e.g. 5 Nokia routers" aria-label="What was it for">
                     <select class="control" data-group-field="category_id" aria-label="Category for ${esc(payeeName(first))}">${categoryOptions(choice.category_id, { placeholder: true })}</select>
                     <select class="control" data-group-field="kind" aria-label="Type">
                         <option value="operating" ${choice.kind === "operating" ? "selected" : ""}>Operating</option>
@@ -630,6 +676,7 @@ function onReviewChange(e) {
     for (const key of keys) {
         const choice = review.choices[key];
         choice[field] = value;
+        if (field === "description") choice.whatForTyped = value;
         // Correcting a category that came from a saved rule updates that rule.
         if (choice.suggested && (field === "category_id" || field === "kind")) {
             choice.remember = choice.category_id !== choice.suggested.category_id || choice.kind !== choice.suggested.kind;
@@ -644,6 +691,10 @@ function onReviewChange(e) {
     const tag = holder.querySelector("[data-ai-tag]");
     if (tag) tag.hidden = !review.choices[keys[0]].ai_suggested;
     renderSaveSummary();
+    // Saying what a payment was for is the best clue there is: ask again.
+    if (field === "description" && e.target.dataset.groupField && String(value).trim()) {
+        askAgain(review.items.find(i => i.key === keys[0]).group_key);
+    }
 }
 
 async function saveReview() {

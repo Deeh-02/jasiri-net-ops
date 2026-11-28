@@ -16,7 +16,7 @@ amount, code or date can only ever come from the message.
 """
 from datetime import date
 from decimal import Decimal
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field
@@ -165,6 +165,10 @@ class ExpenseChoice(BaseModel):
 
 class SuggestExpenses(PastedExpenses):
     note: str = Field("", max_length=finance_ai.MAX_NOTE_LENGTH)
+    # What the owner typed on a review card ("5 Nokia routers"), by group key.
+    what_for: dict[str, Annotated[str, Field(max_length=300)]] = Field(default_factory=dict, max_length=100)
+    # Ask about this one group again (after its "What was it for?" changed).
+    only: str | None = Field(None, max_length=120)
 
 
 class SaveExpenses(PastedExpenses):
@@ -200,9 +204,10 @@ def suggest_expenses(body: SuggestExpenses, current_user: dict = Depends(require
     if not finance_ai.is_enabled():
         return {"enabled": False}
     review, categories, _ = _review(body)
-    history, examples = finance_expenses.ai_context(finance_ai.history_keys(review))
+    history, examples = finance_expenses.ai_context(finance_ai.history_keys(review), finance_ai.masked_accounts(review))
     try:
-        result = finance_ai.suggest(review, body.note, categories, now_eat().date(), history, examples)
+        result = finance_ai.suggest(review, body.note, categories, now_eat().date(), history, examples,
+                                    body.what_for, body.only)
     except finance_ai.Unavailable as failure:
         return {"enabled": True, "error": str(failure)}
     return _plain(dict(result, enabled=True))

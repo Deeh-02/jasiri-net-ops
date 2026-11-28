@@ -103,6 +103,13 @@ _MONEY_IN = re.compile(r"You have received|received (?:Ksh|KES)", re.IGNORECASE)
 _PERSON_TYPES = {"send_money"}
 
 
+def account_history_key(masked):
+    """Where a bank transfer's history sits among the AI's past choices
+    (finance_expenses.ai_context): by the masked number it went to, since it
+    carries no name."""
+    return f"ACCOUNT {masked}"
+
+
 def _money(text):
     try:
         return Decimal(text.replace(",", ""))
@@ -195,6 +202,9 @@ def read_message(text, today):
             "label": label,
             "account": account,
             "bank_txn": groups.get("bank_txn"),
+            # The masked number a bank transfer went to ("+254**8687"): the
+            # only thing tying it to earlier payments, since it has no name.
+            "to_account": groups.get("to_account"),
             "is_person": is_person,
             "method": "bank" if message_type == "bank_transfer" else "mpesa",
             "rule_keys": rule_keys,
@@ -251,10 +261,17 @@ def cash_category(description):
     return None
 
 
+# A lone, unmarked number below this is more likely a count than money:
+# "5 Nokia routers" was read as KSh 5 (2026-11-28). Smaller amounts are fine
+# when marked: "parking ksh 50".
+SMALLEST_UNMARKED_CASH = Decimal("100")
+
+
 def read_cash_line(line):
     """'fuel 2000' -> amount 2000, description 'fuel'. With more than one
     number the amount must be marked ('ksh 2000' or '2000/='): the app
-    never guesses which number is the money."""
+    never guesses which number is the money. A lone number under KSh 100
+    must be marked too (SMALLEST_UNMARKED_CASH)."""
     text = re.sub(r"\s+", " ", line).strip()
     numbers = _CASH_NUMBER.findall(text)
     if not numbers:
@@ -263,6 +280,12 @@ def read_cash_line(line):
     if len(numbers) == 1:
         amount_text = numbers[0][0] + ("." + numbers[0][1] if numbers[0][1] else "")
         description = _CASH_NUMBER.sub("", text, count=1)
+        small = _money(amount_text)
+        if small is not None and small < SMALLEST_UNMARKED_CASH and not _CASH_MARKED.search(text):
+            return {"status": "unrecognised", "source_message": line,
+                    "reason": f"Is {amount_text} a count or the money? Cash amounts under KSh 100 need marking, "
+                              f"like: parking ksh 50. (This box is only for money paid in cash; to say what an "
+                              f"M-Pesa or bank payment was for, use its card's \"What was it for?\" box.)"}
     else:
         marked = _CASH_MARKED.findall(text)
         if len(marked) != 1:

@@ -39,7 +39,7 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 
 from db import claude, deepseek
-from db.finance_messages import payee_key
+from db.finance_messages import account_history_key, payee_key
 
 log = logging.getLogger(__name__)
 
@@ -97,9 +97,11 @@ They show this business's habits (what counts as "Network equipment" rather than
 - "payees": payments to categorise. Each has who was paid ("payee", null when the message \
 gives no name), the message "type" (paybill, till, merchant_receipt, send_money, \
 bank_transfer, airtime or cash), "is_person" (a private person, not a business), the \
-"payments" (amount in KSh and date), "what_for" (the owner's own words, on cash lines) and \
-"history": how earlier payments to this same payee were categorised, most used first, \
-with some of their descriptions. For each, give:
+"payments" (amount in KSh and date), "what_for" (the owner's own words about this payment, \
+when given: it outranks everything else) and "history": how earlier payments to this same \
+payee (or, for a bank transfer, to the same masked number) were categorised, most used \
+first, with some of their descriptions and who the owner said was paid ("known_as"). \
+For each, give:
   "category": the best name EXACTLY as written in "categories" ("Other" only if nothing fits);
   "kind": "capital" only for equipment bought to keep for years (routers, OLTs, solar \
 panels, vehicles, tools), otherwise "operating";
@@ -163,10 +165,48 @@ def history_keys(review):
     return sorted({payee_key(i["payee"]) for i in review if i["status"] == "needs_category" and i.get("payee")})
 
 
+def masked_accounts(review):
+    """The masked numbers of nameless bank transfers still needing a
+    category: their history is found by number instead."""
+    return sorted({i["to_account"] for i in review
+                   if i["status"] == "needs_category" and not i.get("payee") and i.get("to_account")})
+
+
+def _history_for(item, history):
+    if item.get("payee"):
+        return history.get(payee_key(item["payee"]), [])
+    if item.get("to_account"):
+        return history.get(account_history_key(item["to_account"]), [])
+    return []
+
+
+def _real_names(names):
+    """Names the owner typed for a payee, without ones that are just a
+    masked number ('A/c +254**8687')."""
+    return [n for n in names if n and "*" not in n]
+
+
 def _past_choices(entries):
-    """A payee's history, as sent: no phone numbers in the descriptions."""
+    """A payee's history, as sent: no phone numbers anywhere."""
     return [{"category": e["category"], "kind": e["kind"], "payments": e["payments"], "total": str(e["total"]),
-             "descriptions": [scrub(d)[:120] for d in e["descriptions"]]} for e in entries]
+             "descriptions": [scrub(d)[:120] for d in e["descriptions"]],
+             "known_as": [scrub(n)[:80] for n in _real_names(e.get("known_as") or [])]} for e in entries]
+
+
+def known_payees(review, history):
+    """{group key: name} for nameless bank transfers whose number the owner
+    has named before ('+254**8687' was Gibson Ndunge), so the page can fill
+    the "Who was paid" box. Worked out from saved expenses, not by the AI."""
+    known = {}
+    for item in review:
+        if item["status"] != "needs_category" or item.get("payee") or not item.get("to_account"):
+            continue
+        for entry in _history_for(item, history):
+            names = _real_names(entry.get("known_as") or [])
+            if names:
+                known[item["group_key"]] = names[0]
+                break
+    return known
 
 
 def _example(row):
@@ -174,23 +214,25 @@ def _example(row):
             "description": scrub(row["description"])[:120] or None, "amount": str(row["amount"])}
 
 
-def _payee_groups(review, history):
+def _payee_groups(review, history, what_for):
     """The payments still needing a category, one entry per review group
-    (finance_logic.review_group_key): {group_key: what is sent about it}."""
+    (finance_logic.review_group_key): {group_key: what is sent about it}.
+    what_for is the owner's own words per group, typed on the review card."""
     groups = {}
     for item in review:
         if item["status"] != "needs_category":
             continue
         is_cash = item["method"] == "cash"
+        typed = (what_for.get(item["group_key"]) or "").strip()
         group = groups.setdefault(item["group_key"], {
             "payee": scrub(item.get("payee")) or None,
             "type": item.get("message_type") or ("cash" if is_cash else None),
             "is_person": bool(item.get("is_person")),
             "account": ai_safe_account(item.get("account")),
-            "what_for": scrub(item.get("description"))[:200] if is_cash else None,
+            "what_for": scrub(typed or (item.get("description") if is_cash else ""))[:200] or None,
             "payments": [],
             "total": Decimal("0"),
-            "history": _past_choices(history.get(payee_key(item["payee"]), [])) if item.get("payee") else [],
+            "history": _past_choices(_history_for(item, history)),
         })
         if len(group["payments"]) < MAX_PAYMENTS_SHOWN:
             spent_on = item.get("spent_on")
@@ -199,18 +241,22 @@ def _payee_groups(review, history):
     return groups
 
 
-def build_request(review, note, categories, history=None, examples=None):
+def build_request(review, note, categories, history=None, examples=None, what_for=None, only=None):
     """(payload sent to the AI, id -> group key / item key). Payees are the
     'needs_category' review groups; messages are the unrecognised ones.
-    history and examples come from finance_expenses.ai_context."""
+    history and examples come from finance_expenses.ai_context. With `only`
+    (a group key), just that one group is asked about again, after the owner
+    typed what it was for on its card."""
     payees, ids = [], {}
-    groups = _payee_groups(review, history or {})
+    groups = _payee_groups(review, history or {}, what_for or {})
+    if only is not None:
+        groups = {key: group for key, group in groups.items() if key == only}
     for n, (group_key, group) in enumerate(list(groups.items())[:MAX_PAYEES_PER_CALL], start=1):
         ids[f"p{n}"] = group_key
         payees.append(dict(group, id=f"p{n}", total=str(group["total"])))
 
     messages = []
-    unread = [i for i in review if i["status"] == "unrecognised" and i["key"].startswith("message-")]
+    unread = [i for i in review if i["status"] == "unrecognised" and i["key"].startswith("message-") and only is None]
     for n, item in enumerate(unread[:MAX_MESSAGES_PER_CALL], start=1):
         ids[f"m{n}"] = item["key"]
         messages.append({"id": f"m{n}", "text": scrub(item["source_message"])[:600]})
@@ -453,13 +499,13 @@ def _ask(payload, ids, categories):
                       f"then DeepSeek failed ({deepseek_failure}).")
 
 
-def suggest(review, note, categories, today, history=None, examples=None):
+def suggest(review, note, categories, today, history=None, examples=None, what_for=None, only=None):
     """One question for the whole paste (to Claude, or DeepSeek if Claude
     fails). Returns {'payees': ..., 'readings': {key: {..., 'amount',
     'spent_on', ...}}, 'source': 'Claude' or 'DeepSeek', 'claude_failure':
     why Claude didn't answer, or None}; readings that don't check out
     against their message are left out. Raises Unavailable."""
-    payload, ids = build_request(review, note, categories, history, examples)
+    payload, ids = build_request(review, note, categories, history, examples, what_for, only)
     if not has_work(payload):
         return {"payees": {}, "readings": {}, "source": None, "claude_failure": None}
     parsed, source, claude_failure = _ask(payload, ids, categories)
@@ -470,5 +516,8 @@ def suggest(review, note, categories, today, history=None, examples=None):
         if draft:
             readings[key] = dict(reading, amount=draft["amount"], spent_on=draft["spent_on"],
                                  reference=draft["reference"], payee=draft["payee"])
+    for group_key, name in known_payees(review, history or {}).items():
+        if group_key in parsed["payees"]:
+            parsed["payees"][group_key]["known_payee"] = name
     return {"payees": parsed["payees"], "readings": readings, "source": source, "claude_failure": claude_failure}
 
