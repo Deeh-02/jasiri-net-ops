@@ -190,7 +190,7 @@ function shownRows() {
 function renderRows() {
     const tbody = document.getElementById("fin-exp-rows");
     const canManage = can("finance", "manage_expenses");
-    const cols = canManage ? 8 : 7;
+    const cols = canManage ? 9 : 8;
     const rows = shownRows(), live = rows.filter(r => !r.voided_at);
     const narrowed = listFilter.category || listFilter.day;
     document.getElementById("fin-exp-filters").innerHTML =
@@ -207,14 +207,15 @@ function renderRows() {
     }
     tbody.innerHTML = rows.map(r => `
         <tr class="${r.voided_at ? "fin-exp-voided" : ""}">
-            <td class="muted">${esc(dayLabel(r.spent_on))}</td>
-            <td>${esc(r.payee || r.description || "—")}${r.payee && r.description ? `<div class="cell-sub">${esc(r.description)}</div>` : ""}
+            <td class="muted fin-exp-nowrap">${esc(dayLabel(r.spent_on))}</td>
+            <td>${r.description ? esc(r.description) : `<span class="muted">—</span>`}
                 ${r.voided_at ? `<div class="cell-sub">Voided: ${esc(r.void_reason)}</div>` : ""}</td>
+            <td class="muted">${esc(r.payee || "—")}</td>
             <td>${esc(r.category)}${r.ai_suggested ? ` <span class="fin-exp-ai-tag" title="Category suggested by AI, or the message was read by it">${SPARKLE}</span>` : ""}</td>
             <td class="muted">${esc(KIND_LABEL[r.kind] || r.kind)}</td>
-            <td class="muted">${esc(METHOD_LABEL[r.method] || r.method || "—")}</td>
+            <td class="muted fin-exp-nowrap">${esc(METHOD_LABEL[r.method] || r.method || "—")}</td>
             <td class="muted fin-exp-code">${esc(r.reference || "—")}</td>
-            <td class="num">${money(r.amount)}</td>
+            <td class="num fin-exp-nowrap">${money(r.amount)}</td>
             ${canManage ? `<td>${r.voided_at ? "" : `<button type="button" class="fin-exp-edit-btn" data-edit="${r.id}" title="Edit or void" aria-label="Edit or void">${editIconSvg()}</button>`}</td>` : ""}
         </tr>`).join("");
 }
@@ -369,10 +370,10 @@ async function readPaste() {
 
 // ---- ✨ AI suggestions (only when switched on) ----
 
-// Worth asking for any payment with no rule yet, and for messages the app
-// couldn't read.
+// Worth asking for any payment to be saved (a category and title, or just a
+// title when a rule gave the category), and for messages the app couldn't read.
 function hasAiWork() {
-    return review.items.some(i => i.status === "needs_category"
+    return review.items.some(i => i.status === "needs_category" || i.status === "ready"
                                   || (i.status === "unrecognised" && i.key.startsWith("message-")));
 }
 
@@ -397,10 +398,15 @@ async function requestSuggestions() {
         const choice = asked.choices[item.key];
         if (suggestion && choice) applySuggestion(choice, suggestion);
     }
+    // A title the user already typed always wins.
+    for (const [key, title] of Object.entries(data.titles || {})) {
+        const choice = asked.choices[key];
+        if (choice && !choice.description) choice.description = title;
+    }
     for (const [key, reading] of Object.entries(data.readings || {})) {
         asked.readings[key] = reading;
         asked.choices[key] = { category_id: reading.category_id || null, kind: reading.kind || "operating",
-                               payee: reading.payee || "", remember: false, skip: false,
+                               payee: reading.payee || "", description: reading.title || "", remember: false, skip: false,
                                ai_suggested: !!reading.category_id,
                                aiMark: reading.category_id ? { category_id: reading.category_id, kind: reading.kind, confident: true } : null,
                                ai_reading: { amount_text: reading.amount_text, date_text: reading.date_text,
@@ -534,10 +540,10 @@ function reviewRowHtml(row, index) {
     return `
         <tr data-row="${index}" class="${choice.skip ? "is-skipped" : ""}">
             <td class="fin-exp-rv-date ${warnings.length ? "is-warn" : ""}" ${warnings.length ? `title="${esc(warnings.join(" "))}"` : ""}>${esc(shortDay(countsOn(first), { day: "numeric", month: "short" }))}</td>
+            <td><input type="text" class="fin-exp-rv-input" data-field="description" maxlength="300" value="${esc(choice.description || "")}"
+                placeholder="${esc(first.method === "cash" ? first.description : "Title, e.g. 5 Nokia routers")}" aria-label="Title"></td>
             <td><input type="text" class="fin-exp-rv-input" data-field="payee" maxlength="120" value="${esc(choice.payee)}"
                 placeholder="${esc(first.method === "cash" ? "Cash" : payeeName(first))}" aria-label="Who was paid"></td>
-            <td><input type="text" class="fin-exp-rv-input" data-field="description" maxlength="300" value="${esc(choice.description || "")}"
-                placeholder="${esc(first.method === "cash" ? first.description : "What was it for?")}" aria-label="What was it for"></td>
             <td class="num">${row.aiRead ? `<span class="fin-exp-rv-sparkle" title="Read by AI: check it against the message (⋯)">${SPARKLE}</span>` : ""}${money(total)}${row.items.length > 1 ? `<div class="cell-sub">${row.items.length} payments</div>` : ""}</td>
             <td><div class="fin-exp-rv-category ${isGuess ? "is-guess" : ""} ${choice.category_id ? "" : "is-missing"}">${sparkle}
                 <select data-field="category_id" aria-label="Category">${categoryOptions(choice.category_id, { placeholder: !choice.category_id })}</select></div>
@@ -574,7 +580,7 @@ function renderReview() {
     if (reviewRows.length) {
         parts.push(`
             <div class="table-scroll"><table class="fin-exp-rv-table">
-                <thead><tr><th>Date</th><th>Paid to</th><th>What for</th><th class="num">Amount</th><th>Category</th><th></th></tr></thead>
+                <thead><tr><th>Date</th><th>Title</th><th>Paid to</th><th class="num">Amount</th><th>Category</th><th></th></tr></thead>
                 <tbody>${reviewRows.map(reviewRowHtml).join("")}</tbody>
             </table></div>`);
     }

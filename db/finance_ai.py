@@ -105,8 +105,10 @@ For each, give:
   "category": the best name EXACTLY as written in "categories" ("Other" only if nothing fits);
   "kind": "capital" only for equipment bought to keep for years (routers, OLTs, solar \
 panels, vehicles, tools), otherwise "operating";
-  "description": at most 8 words, only if the note, the name or what_for makes the \
-purpose clear, otherwise null;
+  "description": the expense's title, 2 to 6 words saying what was bought or paid for \
+(e.g. "SMS top-up", "Motorbike fuel", "5 Nokia routers", "E-Citizen fee"). Use what_for \
+when given, otherwise the note, the name and the history's descriptions; null only if \
+nothing hints at it;
   "why": at most 12 words on what the choice rests on, e.g. "18 of 19 past payments were fuel";
   "confident": true only when the note, the history or the name makes the category clear. \
 A person paid for many kinds of work (history spread over several categories) with \
@@ -117,15 +119,19 @@ PAID OUT, copy from the message exactly as written: "amount_text" (the amount pa
 without the currency word), "date_text" (the date), "code" (the transaction code or \
 reference), and "payee" (the business name, or null). Copy characters exactly; never \
 work anything out. If it is not money paid out, or any of those is missing, give null \
-for those fields. Also give "category" and "kind" for it, chosen as for payees (null if \
-it is not money paid out).
+for those fields. Also give "category", "kind" and "description" (its title) for it, \
+chosen as for payees (null if it is not money paid out).
+- "titles": payments whose category is already known (from a saved rule), shown with the \
+same fields as payees plus "category". For each, give only "title", worded as for a \
+payee's "description" above.
 - "note": what the owner says about this batch. It outranks the history.
 
 Reply shape:
 {"payees": [{"id": "p1", "category": "...", "kind": "operating", "description": null, \
 "why": "...", "confident": true}],
  "messages": [{"id": "m1", "amount_text": "1,500.00", "date_text": "5/11/26", "code": "...", "payee": "...", \
-"category": "...", "kind": "operating"}]}"""
+"category": "...", "kind": "operating", "description": "..."}],
+ "titles": [{"id": "t1", "title": "..."}]}"""
 
 
 def reply_schema(category_names):
@@ -151,29 +157,42 @@ def reply_schema(category_names):
         "properties": {"id": {"type": "string"}, "amount_text": text_or_null, "date_text": text_or_null,
                        "code": text_or_null, "payee": text_or_null,
                        "category": {"anyOf": [{"type": "string", "enum": list(category_names)}, {"type": "null"}]},
-                       "kind": {"anyOf": [{"type": "string", "enum": ["operating", "capital"]}, {"type": "null"}]}},
-        "required": ["id", "amount_text", "date_text", "code", "payee", "category", "kind"],
+                       "kind": {"anyOf": [{"type": "string", "enum": ["operating", "capital"]}, {"type": "null"}]},
+                       "description": text_or_null},
+        "required": ["id", "amount_text", "date_text", "code", "payee", "category", "kind", "description"],
+        "additionalProperties": False,
+    }
+    title = {
+        "type": "object",
+        "properties": {"id": {"type": "string"}, "title": text_or_null},
+        "required": ["id", "title"],
         "additionalProperties": False,
     }
     return {
         "type": "object",
-        "properties": {"payees": {"type": "array", "items": payee}, "messages": {"type": "array", "items": message}},
-        "required": ["payees", "messages"],
+        "properties": {"payees": {"type": "array", "items": payee}, "messages": {"type": "array", "items": message},
+                       "titles": {"type": "array", "items": title}},
+        "required": ["payees", "messages", "titles"],
         "additionalProperties": False,
     }
 
 
+# Review statuses the AI is asked about: a category and title for payments
+# with no rule yet, a title alone for those a rule filled.
+_ASKED_ABOUT = ("needs_category", "ready")
+
+
 def history_keys(review):
     """The payee names whose past expenses the AI should see: every named
-    payee still needing a category."""
-    return sorted({payee_key(i["payee"]) for i in review if i["status"] == "needs_category" and i.get("payee")})
+    payee in the paste that will be saved."""
+    return sorted({payee_key(i["payee"]) for i in review if i["status"] in _ASKED_ABOUT and i.get("payee")})
 
 
 def masked_accounts(review):
-    """The masked numbers of nameless bank transfers still needing a
-    category: their history is found by number instead."""
+    """The masked numbers of nameless bank transfers in the paste: their
+    history is found by number instead."""
     return sorted({i["to_account"] for i in review
-                   if i["status"] == "needs_category" and not i.get("payee") and i.get("to_account")})
+                   if i["status"] in _ASKED_ABOUT and not i.get("payee") and i.get("to_account")})
 
 
 def _history_for(item, history):
@@ -218,6 +237,29 @@ def _example(row):
             "description": scrub(row["description"])[:120] or None, "amount": str(row["amount"])}
 
 
+def _about_payee(item, history, typed):
+    """What is sent about who one payment went to (its payments are added by
+    the caller). typed is what the owner wrote as its title, if anything."""
+    is_cash = item["method"] == "cash"
+    return {
+        "payee": scrub(item.get("payee")) or None,
+        "type": item.get("message_type") or ("cash" if is_cash else None),
+        "is_person": bool(item.get("is_person")),
+        "account": ai_safe_account(item.get("account")),
+        "what_for": scrub(typed or (item.get("description") if is_cash else ""))[:200] or None,
+        "payments": [],
+        "total": Decimal("0"),
+        "history": _past_choices(_history_for(item, history)),
+    }
+
+
+def _add_payment(entry, item):
+    if len(entry["payments"]) < MAX_PAYMENTS_SHOWN:
+        spent_on = item.get("spent_on")
+        entry["payments"].append({"amount": str(item["amount"]), "date": spent_on.isoformat() if spent_on else None})
+    entry["total"] += item["amount"]
+
+
 def _payee_groups(review, history, what_for):
     """The payments still needing a category, one entry per review group
     (finance_logic.review_group_key): {group_key: what is sent about it}.
@@ -226,23 +268,21 @@ def _payee_groups(review, history, what_for):
     for item in review:
         if item["status"] != "needs_category":
             continue
-        is_cash = item["method"] == "cash"
         typed = (what_for.get(item["group_key"]) or "").strip()
-        group = groups.setdefault(item["group_key"], {
-            "payee": scrub(item.get("payee")) or None,
-            "type": item.get("message_type") or ("cash" if is_cash else None),
-            "is_person": bool(item.get("is_person")),
-            "account": ai_safe_account(item.get("account")),
-            "what_for": scrub(typed or (item.get("description") if is_cash else ""))[:200] or None,
-            "payments": [],
-            "total": Decimal("0"),
-            "history": _past_choices(_history_for(item, history)),
-        })
-        if len(group["payments"]) < MAX_PAYMENTS_SHOWN:
-            spent_on = item.get("spent_on")
-            group["payments"].append({"amount": str(item["amount"]), "date": spent_on.isoformat() if spent_on else None})
-        group["total"] += item["amount"]
+        _add_payment(groups.setdefault(item["group_key"], _about_payee(item, history, typed)), item)
     return groups
+
+
+def _title_requests(review, history, categories):
+    """Rule-filled payments, one entry each (the page shows them one per
+    row): {item key: what is sent about it}, for a title only."""
+    names = {c["id"]: c["name"] for c in categories}
+    requests = {}
+    for item in [i for i in review if i["status"] == "ready"][:MAX_PAYEES_PER_CALL]:
+        entry = dict(_about_payee(item, history, ""), category=names.get(item["suggestion"]["category_id"]))
+        _add_payment(entry, item)
+        requests[item["key"]] = entry
+    return requests
 
 
 def build_request(review, note, categories, history=None, examples=None, what_for=None, only=None):
@@ -259,6 +299,12 @@ def build_request(review, note, categories, history=None, examples=None, what_fo
         ids[f"p{n}"] = group_key
         payees.append(dict(group, id=f"p{n}", total=str(group["total"])))
 
+    titles = []
+    if only is None:
+        for n, (item_key, entry) in enumerate(_title_requests(review, history or {}, categories).items(), start=1):
+            ids[f"t{n}"] = item_key
+            titles.append(dict(entry, id=f"t{n}", total=str(entry["total"])))
+
     messages = []
     unread = [i for i in review if i["status"] == "unrecognised" and i["key"].startswith("message-") and only is None]
     for n, item in enumerate(unread[:MAX_MESSAGES_PER_CALL], start=1):
@@ -270,13 +316,14 @@ def build_request(review, note, categories, history=None, examples=None, what_fo
         "examples": [_example(row) for row in (examples or [])],
         "payees": payees,
         "messages": messages,
+        "titles": titles,
         "note": scrub((note or "").strip())[:MAX_NOTE_LENGTH] or None,
     }
     return payload, ids
 
 
 def has_work(payload):
-    return bool(payload["payees"] or payload["messages"])
+    return bool(payload["payees"] or payload["messages"] or payload["titles"])
 
 
 # ---- Reading the reply ----
@@ -307,7 +354,8 @@ def _short_text(value, limit):
 
 def parse_reply(content, ids, categories):
     """{'payees': {group_key: {category_id, kind, description, why, confident}},
-        'readings': {item_key: {amount_text, date_text, code, payee, category_id, kind}}}.
+        'readings': {item_key: {amount_text, date_text, code, payee, category_id, kind, title}},
+        'titles': {item_key: title}} (titles for rule-filled payments).
     A category not in the list becomes Other (and not confident); anything
     unexpected is dropped."""
     reply = _json_object(content)
@@ -347,8 +395,17 @@ def parse_reply(content, ids, categories):
             name = entry.get("category") if isinstance(entry.get("category"), str) else ""
             reading["category_id"] = ids_by_name.get(name.strip().lower())
             reading["kind"] = entry.get("kind") if entry.get("kind") in ("operating", "capital") else "operating"
+            reading["title"] = _short_text(entry.get("description"), 120)
             readings[item_key] = reading
-    return {"payees": payees, "readings": readings}
+    titles = {}
+    for entry in reply.get("titles") or []:
+        if not isinstance(entry, dict) or not str(entry.get("id", "")).startswith("t"):
+            continue
+        item_key = ids.get(entry["id"])
+        title = _short_text(entry.get("title"), 120)
+        if item_key is not None and title:
+            titles[item_key] = title
+    return {"payees": payees, "readings": readings, "titles": titles}
 
 
 # ---- Checking a reading against the message ----
@@ -515,7 +572,7 @@ def suggest(review, note, categories, today, history=None, examples=None, what_f
     against their message are left out. Raises Unavailable."""
     payload, ids = build_request(review, note, categories, history, examples, what_for, only)
     if not has_work(payload):
-        return {"payees": {}, "readings": {}, "source": None, "claude_failure": None}
+        return {"payees": {}, "readings": {}, "titles": {}, "source": None, "claude_failure": None}
     parsed, source, claude_failure = _ask(payload, ids, categories)
     sources = {item["key"]: item["source_message"] for item in review}
     readings = {}
@@ -527,5 +584,6 @@ def suggest(review, note, categories, today, history=None, examples=None, what_f
     for group_key, name in known_payees(review, history or {}).items():
         if group_key in parsed["payees"]:
             parsed["payees"][group_key]["known_payee"] = name
-    return {"payees": parsed["payees"], "readings": readings, "source": source, "claude_failure": claude_failure}
+    return {"payees": parsed["payees"], "readings": readings, "titles": parsed["titles"], "source": source,
+            "claude_failure": claude_failure}
 

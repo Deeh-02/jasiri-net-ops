@@ -413,3 +413,9 @@
     margin-left: 6px;
     min-width: 140px;
 }
+
+/* Expense list: a date, method or amount never breaks over lines; the
+   title and payee take the wrapping instead. */
+.fin-exp-nowrap {
+    white-space: nowrap;
+}

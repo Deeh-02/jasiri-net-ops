@@ -38,6 +38,10 @@ Started 2026-11-15 at the owner's request, after Phase 6 was merged to `main`.
   only thing that asks for a look ("best guess"). Why, the payments' codes, type, remember and skip
   sit behind ⋯ on each row. No banner unless the AI is busy, failed, or DeepSeek stood in.
 - **A message the AI read gets a category too**, so a paste usually saves with no picking.
+- **Every expense has a Title** (the owner's old system had one): the expense list has a Title
+  column (the description) before the payee, and the review and edit box call it Title. The AI
+  writes one for every row, including those a saved rule filled ("SMS top-up", "Motorbike fuel",
+  "Nokia routers"); a title typed by hand always wins.
 - Data fixed by hand the same day: expense UI9GX5KLMF (KSh 2,000, Derrick Weru) moved from
   11 Sep to 9 Nov 2026 at the owner's request, and the "Derrick Weru → Power & solar" rule
   deleted. Both are in `finance_audit_log`. No migration.

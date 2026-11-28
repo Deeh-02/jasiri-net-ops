@@ -23,7 +23,9 @@
                         <option value="shared">Shared</option>
                     </select>
                 </label>
-                <input type="text" id="fin-exp-edit-description" placeholder="Description (optional)" maxlength="300">
+                <label class="fin-exp-label">Title
+                    <input type="text" id="fin-exp-edit-description" placeholder="What was bought or paid for" maxlength="300">
+                </label>
                 <label class="fin-exp-label">Counts on
                     <input type="date" class="control" id="fin-exp-edit-spent-on" required>
                     <strong class="fin-exp-day-words" id="fin-exp-edit-spent-on-words"></strong>
@@ -128,6 +130,7 @@
                 <thead>
                     <tr>
                         <th>Date</th>
+                        <th>Title</th>
                         <th>Payee</th>
                         <th>Category</th>
                         <th>Type</th>
@@ -137,7 +140,7 @@
                         <th id="fin-exp-manage-th" hidden>Manage</th>
                     </tr>
                 </thead>
-                <tbody id="fin-exp-rows" data-skeleton="7"></tbody>
+                <tbody id="fin-exp-rows" data-skeleton="8"></tbody>
             </table>
         </div>
     </section>

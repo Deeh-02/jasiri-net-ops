@@ -96,6 +96,18 @@ class WhatIsSent(unittest.TestCase):
         self.assertEqual(payload["messages"], [])
         self.assertEqual(ids, {"p1": "QA1BC2DE6J"})
 
+    def test_rule_filled_payments_are_sent_for_a_title_with_their_category(self):
+        rules = {"SAMPLE PETROLEUM LIMITED": {"category_id": 1, "kind": "operating"}}
+        items = finance_logic.build_review(read_messages(f"{TILL}\n{SEND}", TODAY), [], rules, set(), CATEGORIES)
+        payload, ids = finance_ai.build_request(items, "", CATEGORIES)
+        self.assertEqual([(t["payee"], t["category"]) for t in payload["titles"]],
+                         [("Sample Petroleum Limited", "Transport & fuel")])
+        self.assertEqual(ids["t1"], "QA1BC2DE4G")
+        self.assertEqual(finance_ai.history_keys(items), ["JANE DOE", "SAMPLE PETROLEUM LIMITED"])
+        # Asking again about one card leaves the titles alone.
+        payload, _ = finance_ai.build_request(items, "", CATEGORIES, only="QA1BC2DE6J")
+        self.assertEqual(payload["titles"], [])
+
     def test_history_is_looked_up_for_named_payees_only(self):
         self.assertEqual(finance_ai.history_keys(review(f"{SEND}\n{BANK}\n{TILL}", cash="lunch 300")),
                          ["JANE DOE", "SAMPLE PETROLEUM LIMITED"])
@@ -157,13 +169,21 @@ class WhatIsAcceptedBack(unittest.TestCase):
         result = self.parse({"payees": [{"id": "p2", "category": "Airtime & SMS", "kind": "monthly"}]})
         self.assertEqual(result["payees"]["SAMPLE BILLING|SMSTOPUP"]["kind"], "operating")
 
+    def test_a_title_for_an_unknown_id_or_empty_is_ignored(self):
+        result = finance_ai.parse_reply(json.dumps({"titles": [{"id": "t1", "title": "SMS top-up"}, {"id": "t9", "title": "x"},
+                                                               {"id": "t2", "title": "  "}]}),
+                                        {"t1": "KEY1", "t2": "KEY2"}, CATEGORIES)
+        self.assertEqual(result["titles"], {"KEY1": "SMS top-up"})
+
     def test_unknown_ids_are_ignored(self):
         self.assertEqual(self.parse({"payees": [{"id": "p7", "category": "Other"}]})["payees"], {})
 
     def test_a_reading_carries_a_listed_category_only(self):
         result = self.parse({"messages": [{"id": "m1", "amount_text": "2,350.00", "date_text": "03-11-2026",
-                                           "code": "QZ9XY8WV7U", "category": "Network equipment", "kind": "capital"}]})
+                                           "code": "QZ9XY8WV7U", "category": "Network equipment", "kind": "capital",
+                                           "description": "Hardware supplies"}]})
         self.assertEqual((result["readings"]["message-0"]["category_id"], result["readings"]["message-0"]["kind"]), (4, "capital"))
+        self.assertEqual(result["readings"]["message-0"]["title"], "Hardware supplies")
         result = self.parse({"messages": [{"id": "m1", "amount_text": "2,350.00", "date_text": "03-11-2026",
                                            "code": "QZ9XY8WV7U", "category": "Hardware stuff"}]})
         self.assertIsNone(result["readings"]["message-0"]["category_id"])
@@ -313,12 +333,20 @@ class TheCall(unittest.TestCase):
             self.assertEqual(finance_ai.suggest(review(ODD), "", CATEGORIES, TODAY)["readings"], {})
 
     def test_no_call_when_there_is_nothing_to_ask(self):
-        rules = {"SAMPLE PETROLEUM LIMITED": {"category_id": 1, "kind": "operating"}}
-        items = finance_logic.build_review(read_messages(TILL, TODAY), [], rules, set(), CATEGORIES)
+        # Already saved: nothing to categorise or title.
+        items = finance_logic.build_review(read_messages(TILL, TODAY), [], {}, {"QA1BC2DE4G"}, CATEGORIES)
         with mock.patch.object(finance_ai.claude, "ask_json") as ask, mock.patch.object(finance_ai.deepseek, "chat") as chat:
             finance_ai.suggest(items, "", CATEGORIES, TODAY)
         ask.assert_not_called()
         chat.assert_not_called()
+
+    def test_a_rule_filled_payment_comes_back_with_a_title(self):
+        rules = {"SAMPLE PETROLEUM LIMITED": {"category_id": 1, "kind": "operating"}}
+        items = finance_logic.build_review(read_messages(TILL, TODAY), [], rules, set(), CATEGORIES)
+        reply = {"payees": [], "messages": [], "titles": [{"id": "t1", "title": "Motorbike fuel"}]}
+        with mock.patch.object(finance_ai.claude, "ask_json", return_value=json.dumps(reply)):
+            result = finance_ai.suggest(items, "", CATEGORIES, TODAY)
+        self.assertEqual(result["titles"], {"QA1BC2DE4G": "Motorbike fuel"})
 
 
 class MaskedNumbers(unittest.TestCase):
