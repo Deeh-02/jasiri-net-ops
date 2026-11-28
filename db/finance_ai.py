@@ -120,6 +120,12 @@ panels, vehicles, tools), otherwise "operating";
 (e.g. "SMS top-up", "Motorbike fuel", "5 Nokia routers", "E-Citizen fee"). Use what_for, \
 then lines_below and any other pieces that describe the payment, then the name and the \
 history; null only if nothing hints at it;
+  "items": what the payment bought, when its lines or pieces list items with prices \
+("Adapter boxes 2 boxes@350x2=700 ... Cat6 6 rolls@5300x6=31,800"): one entry per item, \
+"name" short and plain ("Cat6 cable"), "quantity_text" exactly as written ("6 rolls") or \
+null, "unit_price_text" (the price of one) and "total_text" (that item's total) exactly as \
+written ("5300", "31,800") or null. Never a tax, subtotal, total or discount line, and no \
+working out: the app reads the figures. [] when no items are listed;
   "payee": who was actually paid, only when "payee" is null (a bank transfer to a masked \
 number): a name the pieces say ("paid Gibson Ndunge") or, failing that, the history's \
 "known_as"; otherwise null;
@@ -128,8 +134,8 @@ number): a name the pieces say ("paid Gibson Ndunge") or, failing that, the hist
 clear. A person paid for many kinds of work (history spread over several categories) with \
 nothing said about this payment: pick the likeliest and give false.
 - "titles": payments the app read whose category a saved rule already gives (shown with \
-"category"). For each, give "title", worded as a "description" above, and "payee" as for \
-payees.
+"category"). For each, give "title", worded as a "description" above, and "items" and \
+"payee" as for payees.
 - "pieces": everything else in the paste, in order, each with "comes_after": the id of the \
 payment just above it ("p…" or "t…"), or null. Pieces include payment messages in formats \
 the app doesn't know, from any bank or M-Pesa: read each from its whole text and work out \
@@ -158,8 +164,8 @@ one and a count are written ("3 fundis 500 each"), give the price for one as \
 "count_text": null. "date_text": the day exactly as written ("19/11/26", "yesterday", \
 "Monday", "jana", "the 20th", "Nov 21", "last week Tuesday") or null if no day is \
 said; "code" (a transaction code) exactly as written or null; "method": "cash", "mpesa" or "bank" if the words say, else null; \
-"payee" (who was paid) or null; "description" (its title), "category" and "kind" as for \
-payees. If the amount isn't given anywhere, give "amount_text": null and "question": a \
+"payee" (who was paid) or null; "description" (its title), "category", "kind" and \
+"items" as for payees. If the amount isn't given anywhere, give "amount_text": null and "question": a \
 short question for the owner, e.g. "How much did you pay Derrick for transport?"; \
 otherwise "question": null. Ask the same way, offering your working, when the amount \
 spent needs sums beyond a count (change given back, "5,000 less 500": "Was it KSh 4,500, \
@@ -178,11 +184,12 @@ Every piece goes in exactly one of attach, found (via its pieces) or ignore.
 
 Reply shape:
 {"payees": [{"id": "p1", "category": "...", "kind": "operating", "description": "...", \
-"payee": null, "why": "...", "confident": true}],
- "titles": [{"id": "t1", "title": "...", "payee": null}],
+"items": [{"name": "Cat6 cable", "quantity_text": "6 rolls", "unit_price_text": "5300", \
+"total_text": "31,800"}], "payee": null, "why": "...", "confident": true}],
+ "titles": [{"id": "t1", "title": "...", "items": [], "payee": null}],
  "found": [{"pieces": ["f1"], "amount_text": "1,500", "count_text": null, "date_text": "yesterday", "code": null, \
 "method": "cash", "payee": "Derrick", "description": "Motorbike fuel", "category": "...", \
-"kind": "operating", "question": null}],
+"kind": "operating", "items": [], "question": null}],
  "attach": [{"piece": "f2", "to": "p1"}],
  "ignore": [{"piece": "f3", "why": "..."}]}"""
 
@@ -199,15 +206,18 @@ def reply_schema(category_names):
     def shape(properties):
         return {"type": "object", "properties": properties, "required": list(properties), "additionalProperties": False}
 
+    item = shape({"name": {"type": "string"}, "quantity_text": text_or_null, "unit_price_text": text_or_null,
+                  "total_text": text_or_null})
+    items = {"type": "array", "items": item}
     payee = shape({"id": {"type": "string"}, "category": {"type": "string", "enum": list(category_names)},
                    "kind": {"type": "string", "enum": ["operating", "capital"]}, "description": text_or_null,
-                   "payee": text_or_null, "why": {"type": "string"}, "confident": {"type": "boolean"}})
-    title = shape({"id": {"type": "string"}, "title": text_or_null, "payee": text_or_null})
+                   "items": items, "payee": text_or_null, "why": {"type": "string"}, "confident": {"type": "boolean"}})
+    title = shape({"id": {"type": "string"}, "title": text_or_null, "items": items, "payee": text_or_null})
     found = shape({"pieces": {"type": "array", "items": {"type": "string"}}, "amount_text": text_or_null,
                    "count_text": text_or_null,
                    "date_text": text_or_null, "code": text_or_null, "method": one_of_or_null(("cash", "mpesa", "bank")),
                    "payee": text_or_null, "description": text_or_null, "category": one_of_or_null(category_names),
-                   "kind": one_of_or_null(("operating", "capital")), "question": text_or_null})
+                   "kind": one_of_or_null(("operating", "capital")), "items": items, "question": text_or_null})
     attach = shape({"piece": {"type": "string"}, "to": {"type": "string"}})
     ignore = shape({"piece": {"type": "string"}, "why": {"type": "string"}})
     return shape({"payees": {"type": "array", "items": payee}, "titles": {"type": "array", "items": title},
@@ -430,6 +440,22 @@ def _short_text(value, limit):
     return value[:limit] or None
 
 
+MAX_ITEMS = 30
+
+
+def _raw_items(values):
+    """The AI's items as quotes, not yet checked (check_items does that)."""
+    items = []
+    for value in values if isinstance(values, list) else []:
+        if not isinstance(value, dict) or not _short_text(value.get("name"), 80):
+            continue
+        items.append({"name": _short_text(value.get("name"), 80),
+                      "quantity_text": _short_text(value.get("quantity_text"), 40),
+                      "unit_price_text": _short_text(value.get("unit_price_text"), 40),
+                      "total_text": _short_text(value.get("total_text"), 40)})
+    return items[:MAX_ITEMS]
+
+
 def parse_reply(content, ids, categories):
     """{'payees': {group_key: {category_id, kind, description, why, confident}},
         'titles': {item_key: title},   (titles for rule-filled payments)
@@ -461,6 +487,7 @@ def parse_reply(content, ids, categories):
             "kind": entry.get("kind") if entry.get("kind") in ("operating", "capital") else "operating",
             "description": _short_text(entry.get("description"), 120),
             "payee": _short_text(entry.get("payee"), 120),
+            "items": _raw_items(entry.get("items")),
             "why": _short_text(entry.get("why"), 160),
             "confident": entry.get("confident") is True and listed_id is not None,
         }
@@ -490,6 +517,7 @@ def parse_reply(content, ids, categories):
             "category_id": ids_by_name.get(name.strip().lower()),
             "kind": entry.get("kind") if entry.get("kind") in ("operating", "capital") else "operating",
             "question": _short_text(entry.get("question"), 160),
+            "items": _raw_items(entry.get("items")),
         })
 
     attachments, ignored = {}, {}
@@ -504,7 +532,7 @@ def parse_reply(content, ids, categories):
         if isinstance(entry, dict) and piece_keys([entry.get("piece")]):
             ignored[piece_keys([entry.get("piece")])[0]] = _short_text(entry.get("why"), 160)
 
-    titles, title_payees = {}, {}
+    titles, title_payees, title_items = {}, {}, {}
     for entry in reply.get("titles") or []:
         if not isinstance(entry, dict) or not str(entry.get("id", "")).startswith("t"):
             continue
@@ -516,8 +544,10 @@ def parse_reply(content, ids, categories):
             titles[item_key] = title
         if payee:
             title_payees[item_key] = payee
-    return {"payees": payees, "titles": titles, "title_payees": title_payees, "found": found,
-            "attachments": attachments, "ignored": ignored}
+        if _raw_items(entry.get("items")):
+            title_items[item_key] = _raw_items(entry.get("items"))
+    return {"payees": payees, "titles": titles, "title_payees": title_payees, "title_items": title_items,
+            "found": found, "attachments": attachments, "ignored": ignored}
 
 
 # ---- Checking what the AI found against the owner's own words ----
@@ -759,6 +789,48 @@ def _quoted(quote, text):
     return re.search(rf"{start}{pattern}{end}", text, re.IGNORECASE) is not None
 
 
+def check_items(raw_items, text):
+    """The items the AI listed for a payment, held to its text: a quantity,
+    price or total is kept only if it is written there (prices read by
+    read_amount, as amounts are); one that isn't is left blank. An item's
+    total missing but its quantity and price written is worked out by the
+    app ("worked_out"); one that doesn't match quantity × price is flagged
+    ("adds_up" False). Returns [{name, quantity, unit_price, total,
+    worked_out, adds_up}] with money as text, ready to save. An item none
+    of whose figures is written there is kept only if its name is (the AI
+    may tidy "Cat6" into "Cat6 cable", but can't add an item)."""
+    flat = re.sub(r"\s+", " ", text or "")
+    checked = []
+    for raw in raw_items or []:
+        name = _short_text(raw.get("name"), 80)
+        if not name:
+            continue
+
+        def money_quoted(field):
+            quote = (raw.get(field) or "").strip()
+            value = read_amount(quote) if quote else None
+            return value if value is not None and value > 0 and _quoted(quote, flat) else None
+
+        quantity_text = (raw.get("quantity_text") or "").strip()
+        quantity = quantity_text if quantity_text and _quoted(quantity_text, flat) else None
+        count = re.match(r"\d+(?:\.\d+)?", quantity or "")
+        count = Decimal(count[0]) if count else None
+        unit_price, total = money_quoted("unit_price_text"), money_quoted("total_text")
+        worked_out = False
+        if total is None and unit_price is not None and count is not None:
+            total, worked_out = unit_price * count, True
+        if quantity is None and unit_price is None and total is None and name.lower() not in flat.lower():
+            continue
+        adds_up = None
+        if total is not None and unit_price is not None and count is not None:
+            adds_up = unit_price * count == total
+        checked.append({"name": name, "quantity": quantity,
+                        "unit_price": f"{unit_price:.2f}" if unit_price is not None else None,
+                        "total": f"{total:.2f}" if total is not None else None,
+                        "worked_out": worked_out, "adds_up": adds_up})
+    return checked[:MAX_ITEMS] or None
+
+
 _EACH_WORDS = re.compile(r"\b(?:each|per|apiece|kila)\b|@|\d\s?[x×]\s?\d|\b[x×]\s?\d", re.IGNORECASE)
 
 
@@ -866,6 +938,17 @@ def apply_attachments(review, choices):
             attach_detail(target, piece["source_message"].strip())
             attached.add(piece_key)
     return attached
+
+
+def apply_items(review, choices):
+    """On save: the items the AI listed for each payment the user kept,
+    checked against that payment's own text as saved (its message, the lines
+    under it and the pieces attached to it), so a figure that isn't written
+    there is left blank."""
+    for item in review:
+        choice = choices.get(item["key"])
+        if item["status"] in _ASKED_ABOUT and choice and choice.get("items"):
+            item["items"] = check_items(choice["items"], item["source_message"])
 
 
 def apply_found(review, choices, today, default_day):
@@ -1022,23 +1105,53 @@ def salvage_found(entry, text, today, default_day):
     return dict(entry, amount=None, spent_on=spent_on, reference=entry.get("code"), warnings=notes)
 
 
+def row_items(review, parsed):
+    """{row key: {'quotes', 'checked'}} for payments the AI listed items for,
+    each checked against the payment's text and the pieces it put with it.
+    Only a row of one payment gets items (a group of several payments to one
+    supplier can't say which bought what)."""
+    quotes = {key: s["items"] for key, s in parsed["payees"].items() if s.get("items")}
+    quotes.update(parsed.get("title_items") or {})
+    by_row = {}
+    for item in review:
+        if item["status"] in _ASKED_ABOUT:
+            by_row.setdefault(row_key(item), []).append(item)
+    by_key = {item["key"]: item for item in review}
+    result = {}
+    for key, raw in quotes.items():
+        payments = by_row.get(key) or []
+        if len(payments) != 1:
+            continue
+        payment = payments[0]
+        pieces = [by_key[p]["source_message"] for p, target in parsed["attachments"].items()
+                  if target == key and p in by_key]
+        text = "\n".join([payment["source_message"], *(payment.get("details") or []), *pieces])
+        checked = check_items(raw, text)
+        if checked:
+            result[key] = {"quotes": raw, "checked": checked}
+    return result
+
+
 def suggest(review, note, categories, today, history=None, examples=None, what_for=None, only=None,
             default_day=None):
     """One question for the whole paste (to Claude, or DeepSeek if Claude
     fails). Returns
       {'payees': ..., 'titles': ..., 'paid_to': {row key: name}, 'attachments': ..., 'ignored': ...,
+       'items': {row key: {'quotes': the AI's items, 'checked': check_items}},
        'found': [{key 'found-n', pieces, amount_text, date_text, code, method,
-                  payee, title, category_id, kind, question,
-                  amount, spent_on, reference}],
+                  payee, title, category_id, kind, question, items (quotes),
+                  items_checked, amount, spent_on, reference}],
        'source': 'Claude' or 'DeepSeek', 'claude_failure': why Claude
        didn't answer, or None}.
-    A found expense whose quotes don't check out against the paste is left
-    out (its pieces stay unsaved); one with no amount yet comes back with its
-    question and no amount. Raises Unavailable."""
+    A found expense is made as good as its checks allow (salvage_found);
+    one with no amount comes back with its question and no amount. Items
+    are checked against the payment's own text and the pieces the AI put
+    with it; the page sends the quotes back on save, where they are checked
+    again. Raises Unavailable."""
     default_day = default_day or today
     payload, ids = build_request(review, note, categories, history, examples, what_for, only)
     if not has_work(payload):
-        return {"payees": {}, "titles": {}, "paid_to": {}, "found": [], "attachments": {}, "ignored": {},
+        return {"payees": {}, "titles": {}, "paid_to": {}, "items": {}, "found": [], "attachments": {}, "ignored": {},
                 "source": None, "claude_failure": None}
     parsed, source, claude_failure = _ask(payload, ids, categories)
     found = []
@@ -1048,8 +1161,10 @@ def suggest(review, note, categories, today, history=None, examples=None, what_f
             continue
         entry = salvage_found(entry, text, today, default_day)
         if entry is not None:
-            found.append(dict(entry, key=f"found-{len(found) + 1}"))
+            found.append(dict(entry, items_checked=check_items(entry.get("items"), text),
+                              key=f"found-{len(found) + 1}"))
     return {"payees": parsed["payees"], "titles": parsed["titles"],
             "paid_to": paid_to(review, history or {}, parsed), "found": found,
+            "items": row_items(review, parsed),
             "attachments": parsed["attachments"], "ignored": parsed["ignored"],
             "source": source, "claude_failure": claude_failure}

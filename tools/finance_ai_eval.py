@@ -157,6 +157,10 @@ CASES = {
                                       f"04:05 PM. M-PESA Ref TKA1S2D3F4. To reverse, forward this SMS to 16120",
                                 rows=[(1000, D25)], note="the bank's receipt to the payer: the owner paid"),
 
+    "items_listed": dict(paste=bank_to_mpesa(4, "32,950.00", "0**1334", D26).replace("+254", "")
+                         + "\nAdapter boxes 2 boxes@350x2=700  Tapes 2@120x2=240 Cable ties 1 pkt 200mm@250 "
+                           "Cat6  6  rolls@5300x6=31,800",
+                         rows=[(32950, D26)], items=4, note="one payment, its 4 items listed"),
     "kcb_receipt_with_note": dict(paste=f"Ksh 1000.00 received in a/c SAMPLE ADVOCATES 110***7058 on {bank_date(D25)} "
                                         f"04:05 PM. M-PESA Ref TKA1S2D3F5. To reverse, forward this SMS to 16120\n"
                                         f"LIPA10WIFI KCB ACCOUNT Name Search",
@@ -270,7 +274,9 @@ def main():
             continue
         sources[result["source"]] = sources.get(result["source"], 0) + 1
         rows = rows_shown(review, result)
-        ok = passes(case, rows)
+        item_lists = [r["checked"] for r in result.get("items", {}).values()] + \
+                     [f["items_checked"] for f in result["found"] if f.get("items_checked")]
+        ok = passes(case, rows) and ("items" not in case or [len(i) for i in item_lists] == [case["items"]])
         passed += ok
         unread = [i for i in review if i["status"] == "unrecognised"]
         placed = set(result["attachments"]) | set(result["ignored"]) | {p for f in result["found"] for p in f["pieces"]}
@@ -282,6 +288,10 @@ def main():
             print(f"     want {case.get('rows', case.get('alts'))}  {case.get('note', '')}")
             for amount, day, payee, title in rows:
                 print(f"     got  {amount} {day} | {payee} | {title}")
+            for listed in item_lists:
+                for i in listed:
+                    print(f"     item {i['name']} | {i['quantity']} | {i['unit_price']} | {i['total']}"
+                          + (" (worked out)" if i["worked_out"] else "") + (" DOESN'T ADD UP" if i["adds_up"] is False else ""))
             for why in result["ignored"].values():
                 print(f"     left out: {why}")
             for why in turned_down:

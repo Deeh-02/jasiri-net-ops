@@ -62,7 +62,7 @@ def load_rules():
 
 def _jsonable(row):
     """A row as plain JSON for the audit log (dates and money as text)."""
-    return {k: (str(v) if v is not None and not isinstance(v, (str, int, bool)) else v) for k, v in row.items()}
+    return {k: (str(v) if v is not None and not isinstance(v, (str, int, bool, list, dict)) else v) for k, v in row.items()}
 
 
 def _audit(cur, user_id, entity, entity_id, action, before=None, after=None, reason=None):
@@ -77,7 +77,7 @@ def _audit(cur, user_id, entity, entity_id, action, before=None, after=None, rea
 
 
 _INSERT_COLUMNS = ("reference", "spent_on", "amount", "payee", "category_id", "kind", "segment",
-                   "description", "method", "source_message", "ai_suggested", "tax")
+                   "description", "method", "source_message", "ai_suggested", "tax", "items")
 
 
 def save_expenses(rows, rules, user_id):
@@ -95,7 +95,7 @@ def save_expenses(rows, rules, user_id):
                 ON CONFLICT (reference) DO NOTHING
                 RETURNING id
                 """,
-                tuple(row[c] for c in _INSERT_COLUMNS) + (user_id,),
+                tuple(Json(row[c]) if c == "items" and row[c] else row[c] for c in _INSERT_COLUMNS) + (user_id,),
             )
             inserted = cur.fetchone()
             if inserted is None:
@@ -126,7 +126,7 @@ def save_expenses(rows, rules, user_id):
 _EXPENSE_SELECT = """
     SELECT e.id, e.reference, e.spent_on, e.amount, e.payee, e.category_id, c.name, c.grp,
            e.kind, e.segment, e.description, e.method, e.source_message, e.ai_suggested,
-           e.created_at, u.name, e.voided_at, e.void_reason, e.tax
+           e.created_at, u.name, e.voided_at, e.void_reason, e.tax, e.items
     FROM expenses e
     JOIN expense_categories c ON c.id = e.category_id
     LEFT JOIN users u ON u.id = e.created_by
@@ -141,6 +141,7 @@ def _expense_dict(r):
         "source_message": r[12], "ai_suggested": r[13], "created_at": utc_iso(r[14]),
         "created_by": r[15], "voided_at": utc_iso(r[16]), "void_reason": r[17],
         "tax": str(r[18]) if r[18] is not None else None,
+        "items": r[19] or [],
     }
 
 

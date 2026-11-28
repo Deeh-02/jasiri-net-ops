@@ -2325,6 +2325,22 @@ any other (`pieces_text` accepts them), but such a message is never attached
 as detail. Each payment sent to the AI carries `lines_below`: the pieces
 right under it, which its title is written from.
 
+**Items** (`expenses.items` jsonb, migration 0048). For a payment whose lines
+list what was bought, the AI returns `items`: name, plus quantity, unit price
+and total as quotes. `finance_ai.check_items` holds them to the payment's text,
+which at /suggest means its message plus the pieces the AI put with it:
+- a quantity or price is kept only if it is written there, and money is read
+  by `read_amount`;
+- a missing total is worked out as quantity × price (`worked_out`), and a
+  total that doesn't match quantity × price is flagged (`adds_up` false);
+- an item with no figure in the text is kept only if its name is there.
+
+Only a row of one payment gets items. The page keeps the AI's quotes and
+sends them back on save. There, `apply_items` checks them again against the
+saved `source_message`, which by then includes the attached pieces, so what
+is stored has passed the same check. The total of the items isn't forced to
+equal `amount`; the edit box shows the gap.
+
 **`tools/finance_ai_eval.py`**: 40 tricky pastes run through the real
 `_review` and `suggest`: amounts, days, lists and splits, messages next to
 words, and things that aren't expenses. Each case states the rows the review

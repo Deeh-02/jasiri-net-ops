@@ -146,6 +146,7 @@ def build_rows_to_save(review, choices, categories, cash_date):
             "method": item["method"],
             "source_message": item["source_message"],
             "tax": item.get("tax"),
+            "items": item.get("items") or None,
             # A category the AI suggested and the user kept, or a message the
             # AI read: either way the row carries the ✨ for good.
             "ai_suggested": bool(choice.get("ai_suggested") or item.get("ai_read")),
@@ -165,6 +166,7 @@ def build_rows_to_save(review, choices, categories, cash_date):
                 "method": item["method"],
                 "source_message": item["source_message"],
                 "tax": None,
+                "items": None,
                 "ai_suggested": False,
             })
         if choice.get("remember") and item.get("rule_keys"):

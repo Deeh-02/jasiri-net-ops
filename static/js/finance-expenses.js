@@ -25,12 +25,6 @@ const NOT_SAVED_LABEL = {
     repeated: "Pasted twice: kept once",
 };
 
-// The ✨ mark for anything DeepSeek suggested. Drawn as SVG like every other
-// icon in the app: an emoji character shows as an empty box where the
-// device has no emoji font.
-const SPARKLE = `<svg class="fin-exp-sparkle" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-    <path d="M7 1.5l1.2 3.3L11.5 6 8.2 7.2 7 10.5 5.8 7.2 2.5 6l3.3-1.2z"/>
-    <path d="M12.5 9.5l.6 1.4 1.4.6-1.4.6-.6 1.4-.6-1.4-1.4-.6 1.4-.6z"/></svg>`;
 
 let categories = [];
 let monthRows = [];
@@ -209,9 +203,10 @@ function renderRows() {
         <tr class="${r.voided_at ? "fin-exp-voided" : ""}">
             <td class="muted fin-exp-nowrap">${esc(dayLabel(r.spent_on))}</td>
             <td>${r.description ? esc(r.description) : `<span class="muted">—</span>`}
+                ${r.items?.length ? `<details class="fin-exp-items-fold"><summary class="cell-sub">${r.items.length} item${r.items.length === 1 ? "" : "s"}</summary>${itemsTableHtml(r.items, r.amount)}</details>` : ""}
                 ${r.voided_at ? `<div class="cell-sub">Voided: ${esc(r.void_reason)}</div>` : ""}</td>
             <td class="muted">${esc(r.payee || "—")}</td>
-            <td>${esc(r.category)}${r.ai_suggested ? ` <span class="fin-exp-ai-tag" title="Category suggested by AI, or the message was read by it">${SPARKLE}</span>` : ""}</td>
+            <td>${esc(r.category)}</td>
             <td class="muted">${esc(KIND_LABEL[r.kind] || r.kind)}</td>
             <td class="muted fin-exp-nowrap">${esc(METHOD_LABEL[r.method] || r.method || "—")}</td>
             <td class="muted fin-exp-code">${esc(r.reference || "—")}</td>
@@ -230,6 +225,28 @@ function narrowList(change) {
 
 // ---- Edit and void ----
 
+// What a payment bought, item by item, with their sum against what was paid.
+// Quantities and prices are as written in the paste (checked by the server);
+// a total the app worked out (quantity × price) or one that doesn't match
+// them says so.
+function itemsTableHtml(items, paid) {
+    const priced = items.filter(i => i.total != null);
+    const sum = priced.reduce((s, i) => s + Number(i.total), 0);
+    const gap = priced.length === items.length && paid != null ? Number(paid) - sum : null;
+    const rows = items.map(i => `
+        <tr>
+            <td>${esc(i.name)}</td>
+            <td class="muted">${esc(i.quantity || "")}</td>
+            <td class="num muted">${i.unit_price != null ? `@ ${money(i.unit_price)}` : ""}</td>
+            <td class="num" ${i.worked_out ? `title="Worked out: quantity × price"` : ""}>${i.total != null ? money(i.total) : `<span class="muted">—</span>`}${
+                i.adds_up === false ? `<div class="cell-sub fin-exp-warn">not ${esc(i.quantity || "")} × ${money(i.unit_price)}</div>` : ""}</td>
+        </tr>`).join("");
+    const foot = priced.length > 1 || gap ? `
+        <tr class="fin-exp-items-total"><td colspan="3">Items total</td><td class="num">${money(sum)}</td></tr>
+        ${gap ? `<tr><td colspan="3" class="muted">Paid ${money(paid)}: ${money(Math.abs(gap))} ${gap < 0 ? "less" : "more"} than the items</td><td></td></tr>` : ""}` : "";
+    return `<table class="fin-exp-items"><tbody>${rows}${foot}</tbody></table>`;
+}
+
 function openEdit(id) {
     editingExpense = monthRows.find(r => r.id === id);
     if (!editingExpense) return;
@@ -247,6 +264,9 @@ function openEdit(id) {
     day.value = r.spent_on;
     day.max = today();
     showDayInWords();
+    const items = document.getElementById("fin-exp-edit-items");
+    items.hidden = !r.items?.length;
+    items.innerHTML = r.items?.length ? `<div class="fin-exp-label">Items</div>${itemsTableHtml(r.items, r.amount)}` : "";
     document.getElementById("fin-exp-edit-source").textContent = r.source_message || "Typed by hand.";
     document.getElementById("fin-exp-edit-msg").textContent = "";
     document.getElementById("fin-exp-edit-overlay").hidden = false;
@@ -443,6 +463,7 @@ async function requestSuggestions() {
         if (choice && !choice.description) choice.description = title;
     }
     applyPaidTo(asked, data.paid_to);
+    applyItems(asked, data.items);
     // Expenses the AI found in words: each becomes a row of its own. Its
     // amount was checked against the paste by the server; one with no amount
     // carries the AI's question instead.
@@ -456,6 +477,7 @@ async function requestSuggestions() {
             category_id: found.category_id || null, kind: found.kind || "operating", payee: found.payee || "",
             description: found.title || "", remember: false, skip: false, ai_suggested: !!found.category_id,
             aiMark: found.category_id ? { category_id: found.category_id, kind: found.kind, confident: true } : null,
+            items: found.items_checked?.length ? found.items || [] : [], itemsChecked: found.items_checked || null,
             found: { pieces: found.pieces, amount_text: found.amount_text, count_text: found.count_text || null,
                      date_text: found.date_text,
                      code: found.code, method: found.method },
@@ -475,6 +497,19 @@ function applySuggestion(choice, suggestion, { again = false } = {}) {
                             aiMark: { category_id: suggestion.category_id, kind: suggestion.kind,
                                       why: suggestion.why, confident: suggestion.confident } });
     if (suggestion.description && !again) choice.description = suggestion.description;
+}
+
+// What each payment bought, by row key: the AI's quotes (sent back on save,
+// where the server checks them again) and the server's checked reading (shown).
+function applyItems(asked, items) {
+    for (const [rowKey, { quotes, checked }] of Object.entries(items || {})) {
+        for (const item of asked.items) {
+            const onRow = item.status === "needs_category" ? item.group_key === rowKey
+                        : item.status === "ready" && item.key === rowKey;
+            const choice = asked.choices[item.key];
+            if (onRow && choice) Object.assign(choice, { items: quotes, itemsChecked: checked });
+        }
+    }
 }
 
 // Who a nameless bank transfer went to, by row key (a group key, or a
@@ -533,10 +568,10 @@ async function askAgain(groupKey) {
 function aiStatusHtml() {
     const ai = review.ai;
     if (!ai) return "";
-    if (ai.state === "asking") return `<p class="fin-exp-ai-status" role="status">${SPARKLE} Reading it…</p>`;
+    if (ai.state === "asking") return `<p class="fin-exp-ai-status" role="status">Reading it…</p>`;
     if (ai.state === "error") return `<p class="fin-exp-ai-status">${esc(ai.text)} Pick categories yourself.</p>`;
     if (ai.state === "manual") return `<p class="fin-exp-ai-status">${esc(ai.text)} Read by the app's own rules instead: pick categories yourself. Lines under a payment were taken as its invoice lines: check any "more lines" (⋯), and what's under Not saved.</p>`;
-    if (ai.source === "DeepSeek") return `<p class="fin-exp-ai-status">${SPARKLE} Suggested by DeepSeek: Claude couldn't answer (${esc(ai.claudeFailure)}).</p>`;
+    if (ai.source === "DeepSeek") return `<p class="fin-exp-ai-status">Suggested by DeepSeek: Claude couldn't answer (${esc(ai.claudeFailure)}).</p>`;
     return "";
 }
 
@@ -611,7 +646,6 @@ function reviewRowHtml(row, index) {
     const tax = row.items.reduce((sum, i) => sum + Number(i.tax || 0), 0);
     const warnings = row.items.flatMap(i => i.warnings || []);
     const isGuess = choice.ai_suggested && choice.aiMark && !choice.aiMark.confident;
-    const sparkle = choice.ai_suggested ? `<span class="fin-exp-rv-sparkle" title="${esc(choice.aiMark?.why ? "Suggested: " + choice.aiMark.why : "Suggested by AI")}">${SPARKLE}</span>` : "";
     const open = review.expanded.has(row.id);
     // Lines that went with this payment: under it in the paste, or placed by the AI.
     const extraLines = row.items.reduce((sum, i) => sum + (i.details || []).length, 0) + attachedPieces(row).length;
@@ -620,14 +654,16 @@ function reviewRowHtml(row, index) {
             <td class="fin-exp-rv-date ${warnings.length ? "is-warn" : ""}" ${warnings.length ? `title="${esc(warnings.join(" "))}"` : ""}>${esc(shortDay(countsOn(first), { day: "numeric", month: "short" }))}</td>
             <td><input type="text" class="fin-exp-rv-input" data-field="description" maxlength="300" value="${esc(choice.description || "")}"
                 placeholder="${esc(first.method === "cash" ? first.description : "Title, e.g. 5 Nokia routers")}" aria-label="Title">
-                ${extraLines ? `<div class="cell-sub fin-exp-rv-attached">${attachedPieces(row).length ? SPARKLE + " " : ""}${extraLines} more line${extraLines === 1 ? "" : "s"} from the paste (⋯)</div>` : ""}
-                ${first.question ? `<div class="cell-sub fin-exp-rv-question">${SPARKLE} ${esc(first.question)}</div>` : ""}</td>
+                ${extraLines || choice.itemsChecked?.length ? `<div class="cell-sub fin-exp-rv-attached">${[
+                    choice.itemsChecked?.length ? `${choice.itemsChecked.length} item${choice.itemsChecked.length === 1 ? "" : "s"}` : "",
+                    extraLines ? `${extraLines} more line${extraLines === 1 ? "" : "s"} from the paste` : ""].filter(Boolean).join(" · ")} (⋯)</div>` : ""}
+                ${first.question ? `<div class="cell-sub fin-exp-rv-question">${esc(first.question)}</div>` : ""}</td>
             <td><input type="text" class="fin-exp-rv-input" data-field="payee" maxlength="120" value="${esc(choice.payee)}"
                 placeholder="${esc(first.method === "cash" ? "Cash" : payeeName(first))}" aria-label="Who was paid"></td>
             <td class="num">${first.question
                 ? `<input type="text" class="fin-exp-rv-input fin-exp-rv-answer" data-field="answer" maxlength="60" value="${esc(choice.found?.answer || "")}" placeholder="How much?" aria-label="Amount">`
-                : `${row.found ? `<span class="fin-exp-rv-sparkle" title="Found by AI in what you wrote: check it (⋯)">${SPARKLE}</span>` : ""}${money(total)}`}${row.items.length > 1 ? `<div class="cell-sub">${row.items.length} payments</div>` : ""}${tax ? `<div class="cell-sub">incl. tax ${money(tax)}</div>` : ""}</td>
-            <td><div class="fin-exp-rv-category ${isGuess ? "is-guess" : ""} ${choice.category_id ? "" : "is-missing"}">${sparkle}
+                : money(total)}${row.items.length > 1 ? `<div class="cell-sub">${row.items.length} payments</div>` : ""}${tax ? `<div class="cell-sub">incl. tax ${money(tax)}</div>` : ""}</td>
+            <td><div class="fin-exp-rv-category ${isGuess ? "is-guess" : ""} ${choice.category_id ? "" : "is-missing"}"${choice.aiMark?.why ? ` title="${esc(choice.aiMark.why)}"` : ""}>
                 <select data-field="category_id" aria-label="Category">${categoryOptions(choice.category_id, { placeholder: !choice.category_id })}</select></div>
                 ${choice.kind === "capital" ? `<div class="cell-sub">Capital</div>` : ""}</td>
             <td><button type="button" class="fin-exp-rv-more" data-more aria-expanded="${open}" aria-label="More">⋯</button></td>
@@ -640,14 +676,15 @@ function reviewRowHtml(row, index) {
 function reviewDetailHtml(row, choice) {
     const first = row.items[0];
     const parts = [];
-    if (choice.aiMark?.why) parts.push(`<p>${SPARKLE} ${choice.aiMark.confident ? "" : "Best guess. "}${esc(choice.aiMark.why)}</p>`);
+    if (choice.aiMark?.why) parts.push(`<p>${choice.aiMark.confident ? "" : "Best guess. "}${esc(choice.aiMark.why)}</p>`);
     parts.push(`<p class="muted">${row.items.map(paymentLine).join("<br>")}</p>`);
+    if (choice.itemsChecked?.length) parts.push(itemsTableHtml(choice.itemsChecked, row.items.length === 1 ? amountOf(first) || null : null));
     const details = row.items.flatMap(i => i.details || []);
     if (details.length) parts.push(`<pre class="fin-exp-ai-source">${esc(details.join("\n"))}</pre>`);
     const pieces = attachedPieces(row);
     if (pieces.length) {
         const hasTax = pieces.some(p => /\b(tax|vat)\b/i.test(p.source_message || ""));
-        parts.push(`<p>${SPARKLE} The AI read these lines from the paste as part of this payment${hasTax ? " (its tax line is saved with it)" : ""}:</p>`);
+        parts.push(`<p>The AI read these lines from the paste as part of this payment${hasTax ? " (its tax line is saved with it)" : ""}:</p>`);
         parts.push(pieces.map(p => `<div class="fin-exp-rv-piece"><pre class="fin-exp-ai-source">${esc(p.source_message)}</pre>
             <button type="button" class="fin-exp-rv-detach" data-detach="${esc(p.key)}">not part of this</button></div>`).join(""));
     }
@@ -806,6 +843,7 @@ async function saveReview() {
                               ai_suggested: !!c.ai_suggested };
         if (c.description) choices[item.key].description = c.description;
         if (c.found) choices[item.key].found = c.found;
+        if (c.items?.length) choices[item.key].items = c.items;
         const attached = Object.keys(review.attachedTo).filter(k => review.attachedTo[k] === item.key);
         if (attached.length) choices[item.key].attached = attached;
     }

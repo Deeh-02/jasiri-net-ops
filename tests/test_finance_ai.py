@@ -674,3 +674,56 @@ class WhatTheRulesHeld(unittest.TestCase):
         payment = next(i for i in items if i["status"] == "needs_category")
         attached = finance_ai.apply_attachments(items, {payment["key"]: {"attached": ["message-1"]}})
         self.assertEqual(attached, set())
+
+
+class ItemsBought(unittest.TestCase):
+    """The AI lists what a payment bought; every quantity and price must be
+    written in the payment's text, and the app reads the figures."""
+    BANK_ORDER = BANK.replace("30,000.00", "32,950.00")
+    LINES = "Adapter boxes 2 boxes@350x2=700  Tapes 2@120x2=240 Cable ties 1 pkt 200mm@250 Cat6  6  rolls@5300x6=31,800"
+    QUOTES = [{"name": "Adapter boxes", "quantity_text": "2 boxes", "unit_price_text": "350", "total_text": "700"},
+              {"name": "Tapes", "quantity_text": "2", "unit_price_text": "120", "total_text": "240"},
+              {"name": "Cable ties", "quantity_text": "1 pkt", "unit_price_text": "250", "total_text": None},
+              {"name": "Cat6 cable", "quantity_text": "6 rolls", "unit_price_text": "5300", "total_text": "31,800"}]
+
+    def test_figures_written_are_kept_and_one_missing_total_is_worked_out(self):
+        items = finance_ai.check_items(self.QUOTES, f"{self.BANK_ORDER}\n{self.LINES}")
+        self.assertEqual([(i["name"], i["quantity"], i["unit_price"], i["total"], i["worked_out"]) for i in items],
+                         [("Adapter boxes", "2 boxes", "350.00", "700.00", False), ("Tapes", "2", "120.00", "240.00", False),
+                          ("Cable ties", "1 pkt", "250.00", "250.00", True), ("Cat6 cable", "6 rolls", "5300.00", "31800.00", False)])
+        self.assertTrue(all(i["adds_up"] for i in items))
+
+    def test_a_figure_not_in_the_text_is_left_blank_and_a_mismatch_flagged(self):
+        quotes = [{"name": "Cat6 cable", "quantity_text": "6 rolls", "unit_price_text": "5,400", "total_text": "31,800"},
+                  {"name": "Tapes", "quantity_text": "3", "unit_price_text": "120", "total_text": "240"}]
+        cat6, tapes = finance_ai.check_items(quotes, self.LINES)
+        self.assertEqual((cat6["unit_price"], cat6["total"], cat6["adds_up"]), (None, "31800.00", None))
+        self.assertEqual((tapes["quantity"], tapes["adds_up"]), (None, None))
+        flagged = finance_ai.check_items([{"name": "Tapes", "quantity_text": "2", "unit_price_text": "120",
+                                           "total_text": "250"}], self.LINES)
+        self.assertFalse(flagged[0]["adds_up"])
+
+    def test_suggest_checks_items_against_the_payment_and_its_pieces(self):
+        items = review(f"{self.BANK_ORDER}\n{self.LINES}")
+        reply = {"payees": [{"id": "p1", "category": "Network equipment", "kind": "operating",
+                             "description": "Adapter boxes, tapes, cable ties, Cat6 cable", "items": self.QUOTES,
+                             "payee": None, "why": "x", "confident": True}],
+                 "titles": [], "found": [], "attach": [{"piece": "f1", "to": "p1"}], "ignore": []}
+        with mock.patch.object(finance_ai.claude, "ask_json", return_value=json.dumps(reply)):
+            result = finance_ai.suggest(items, "", CATEGORIES, TODAY)
+        payment = next(i for i in items if i["status"] == "needs_category")
+        row = result["items"][payment["group_key"]]
+        self.assertEqual((row["quotes"], len(row["checked"])), (self.QUOTES, 4))
+
+    def test_on_save_the_items_are_checked_again_and_saved_with_the_row(self):
+        items = review(f"{self.BANK_ORDER}\n{self.LINES}")
+        payment = next(i for i in items if i["status"] == "needs_category")
+        choices = {payment["key"]: {"category_id": 4, "attached": ["message-1"], "items": self.QUOTES + [
+            {"name": "Made up", "quantity_text": "9", "unit_price_text": "999", "total_text": "8,991"}]}}
+        finance_ai.apply_attachments(items, choices)
+        finance_ai.apply_items(items, choices)
+        rows, _ = finance_logic.build_rows_to_save(items, choices, CATEGORIES, TODAY)
+        saved = rows[0]["items"]
+        # The made-up item has nothing in the text: it is not saved.
+        self.assertEqual([i["name"] for i in saved], ["Adapter boxes", "Tapes", "Cable ties", "Cat6 cable"])
+        self.assertEqual(saved[3]["total"], "31800.00")

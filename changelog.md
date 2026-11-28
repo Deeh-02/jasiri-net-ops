@@ -87,6 +87,19 @@ Started 2026-11-15 at the owner's request, after Phase 6 was merged to `main`.
 - **The line under a payment is its title.** The lines pasted right under a payment are put
   on that payment for the AI ("LIPA10WIFI KCB ACCOUNT Name Search" → "Name search fee").
 - `tools/finance_ai_eval.py`: 45 cases, all passing on DeepSeek (Claude had no credit).
+- **What each expense bought, with prices** (migration 0048, `expenses.items`, approved by the
+  owner). When the paste lists items ("Adapter boxes 2 boxes@350x2=700 … Cat6 6 rolls@5300x6=
+  31,800"), the AI lists them with quantity, price and total. Every figure must be written in
+  the payment's text: the app reads it and checks it again on save. A missing total is worked
+  out as quantity × price, and one that doesn't match is flagged. The items show:
+  - in the list, as "4 items" under the title, which opens in place;
+  - in the edit box, with their total against what was paid ("KSh 40 less than the items");
+  - in the review's ⋯ panel before saving.
+  Expense 443 (the Cat6 order) was filled from its saved lines (audited).
+- The edit box scrolls when it's taller than the screen, so Original message and Save can be
+  reached.
+- The ✨ marks for AI suggestions are gone from the Expenses page. The AI's reason for a
+  category shows when you hover over it.
 - **Edge cases in pastes, tested against the real AI.** 40 tricky pastes were run through
   Claude. 15 of the first 28 passed. After these changes all 40 pass.
   - The app now reads amounts written as "500 bob", "2,000/-", "Sh. 300", "2 thao",

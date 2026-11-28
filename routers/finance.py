@@ -172,6 +172,15 @@ class FoundExpense(BaseModel):
     answer: str | None = Field(None, max_length=60)
 
 
+class ItemQuote(BaseModel):
+    """One item the AI listed for a payment, as quotes from the paste;
+    checked again on save (finance_ai.apply_items), never trusted."""
+    name: str = Field(..., min_length=1, max_length=80)
+    quantity_text: str | None = Field(None, max_length=40)
+    unit_price_text: str | None = Field(None, max_length=40)
+    total_text: str | None = Field(None, max_length=40)
+
+
 class ExpenseChoice(BaseModel):
     category_id: int | None = None
     kind: Literal["operating", "capital"] = "operating"
@@ -185,6 +194,8 @@ class ExpenseChoice(BaseModel):
     # Unread pieces of the paste the AI said describe this payment, kept by
     # the user: added to it as details on save (finance_ai.apply_attachments).
     attached: list[Annotated[str, Field(max_length=40)]] = Field(default_factory=list, max_length=20)
+    # What the payment bought, as the AI quoted it from the paste.
+    items: list[ItemQuote] = Field(default_factory=list, max_length=finance_ai.MAX_ITEMS)
 
 
 class SuggestExpenses(PastedExpenses):
@@ -259,6 +270,7 @@ def save_expenses(body: SaveExpenses, current_user: dict = Depends(require_expen
     if problems:
         key, why = next(iter(problems.items()))
         raise HTTPException(status_code=400, detail=f"An expense the AI found didn't check out against the paste: {why}")
+    finance_ai.apply_items(review, choices)
     # A code the AI found may already be saved: skip it like any duplicate.
     ai_read = [i for i in review if i.get("ai_read")]
     already = finance_expenses.existing_references([i["reference"] for i in ai_read])
