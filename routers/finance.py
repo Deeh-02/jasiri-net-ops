@@ -25,7 +25,7 @@ import logging
 
 from fastapi.responses import Response
 
-from db import deepseek, finance_ai, finance_assets, finance_expenses, finance_income, finance_logic, finance_messages, finance_performance
+from db import finance_ai, finance_assets, finance_expenses, finance_income, finance_logic, finance_messages, finance_performance
 from db import finance_pppoe, pppoe_recharge_logic
 from db.customer_import import ImportFileError
 from db.connection import now_eat
@@ -102,6 +102,8 @@ class ExpenseEdit(BaseModel):
     kind: Literal["operating", "capital"]
     segment: Literal["pppoe", "hotspot", "shared"] | None = None
     description: str | None = Field(None, max_length=300)
+    # The day it counts on. Left out: unchanged.
+    spent_on: date | None = None
 
 
 @router.patch("/finance/expenses/{expense_id}")
@@ -109,7 +111,11 @@ def edit_expense(expense_id: int, body: ExpenseEdit, current_user: dict = Depend
     active_ids = {c["id"] for c in _categories() if c["is_active"]}
     if body.category_id not in active_ids:
         raise HTTPException(status_code=400, detail="Pick a category from the list")
+    if body.spent_on and (body.spent_on > now_eat().date() or body.spent_on.year < 2020):
+        raise HTTPException(status_code=400, detail="The date can't be in the future or before 2020")
     changes = body.model_dump()
+    if changes["spent_on"] is None:
+        del changes["spent_on"]
     changes["description"] = (changes["description"] or "").strip() or None
     changes["payee"] = (changes["payee"] or "").strip() or None
     if not finance_expenses.update_expense(expense_id, changes, current_user["id"]):
@@ -185,31 +191,20 @@ def get_settings(current_user: dict = Depends(require_finance_view)):
     return {"ai_enabled": finance_ai.is_enabled()}
 
 
-# What the page says when DeepSeek can't help this time. The review works
-# without it either way.
-AI_UNAVAILABLE = {
-    "timeout": "AI suggestions took too long this time.",
-    "rate_limited": "AI suggestions are busy right now.",
-    "auth": "AI suggestions are off: the DeepSeek key or balance needs checking.",
-    "not_configured": "AI suggestions are off: no DeepSeek key is set.",
-}
-
-
 @router.post("/finance/expenses/suggest")
 def suggest_expenses(body: SuggestExpenses, current_user: dict = Depends(require_expense_manager)):
-    """✨ suggestions for the review on screen: categories for new business
-    payees, readings of messages the app couldn't read. Never saves anything."""
+    """✨ suggestions for the review on screen: categories for every payment
+    with no rule yet, readings of messages the app couldn't read. Claude
+    answers, or DeepSeek when Claude fails. Never saves anything. When
+    neither can help, the page says so and the review works by hand."""
     if not finance_ai.is_enabled():
         return {"enabled": False}
     review, categories, _ = _review(body)
+    history, examples = finance_expenses.ai_context(finance_ai.history_keys(review))
     try:
-        result = finance_ai.suggest(review, body.note, categories, now_eat().date())
-    except deepseek.DeepSeekError as failure:
-        log.warning("Finance AI suggestions failed: %s", failure.kind)
-        return {"enabled": True, "error": AI_UNAVAILABLE.get(failure.kind, "AI suggestions aren't available right now.")}
-    except finance_ai.BadReply:
-        log.warning("Finance AI suggestions: DeepSeek's reply wasn't the JSON asked for")
-        return {"enabled": True, "error": "AI suggestions came back garbled this time."}
+        result = finance_ai.suggest(review, body.note, categories, now_eat().date(), history, examples)
+    except finance_ai.Unavailable as failure:
+        return {"enabled": True, "error": str(failure)}
     return _plain(dict(result, enabled=True))
 
 

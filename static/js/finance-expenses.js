@@ -36,8 +36,9 @@ let categories = [];
 let monthRows = [];
 // What the list is narrowed to by clicking a category bar or a day.
 const listFilter = { category: null, day: null };
-// Whether DeepSeek suggestions are switched on (FINANCE_AI_ENABLED on the
-// server); read once when Add expenses is first opened.
+// Whether AI suggestions are switched on (FINANCE_AI_ENABLED on the server;
+// Claude answers, DeepSeek when Claude can't); read once when Add expenses
+// is first opened.
 let aiEnabled = null;
 let editingExpense = null;
 // The review in progress: the exact text that was read (sent again on save),
@@ -62,6 +63,25 @@ function thisMonth() {
 
 function today() {
     return new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Nairobi" });
+}
+
+// "2026-09" -> "September 2026".
+function monthLabel(month) {
+    const [y, m] = month.split("-").map(Number);
+    return new Date(y, m - 1, 1).toLocaleDateString("en-GB", { month: "long", year: "numeric" });
+}
+
+function viewedMonth() {
+    return document.getElementById("fin-exp-month").value || thisMonth();
+}
+
+// Cash lines count on the cash date, so it starts in the month on screen:
+// today in this month, the month's last day when backfilling an earlier one.
+function defaultCashDate() {
+    const month = viewedMonth();
+    if (month >= thisMonth()) return today();
+    const [y, m] = month.split("-").map(Number);
+    return `${month}-${String(new Date(y, m, 0).getDate()).padStart(2, "0")}`;
 }
 
 function categoryOptions(selectedId, { placeholder = false, includeRetiredId = null } = {}) {
@@ -219,9 +239,21 @@ function openEdit(id) {
     document.getElementById("fin-exp-edit-kind").value = r.kind;
     document.getElementById("fin-exp-edit-segment").value = r.segment || "";
     document.getElementById("fin-exp-edit-description").value = r.description || "";
+    const day = document.getElementById("fin-exp-edit-spent-on");
+    day.value = r.spent_on;
+    day.max = today();
+    showDayInWords();
     document.getElementById("fin-exp-edit-source").textContent = r.source_message || "Typed by hand.";
     document.getElementById("fin-exp-edit-msg").textContent = "";
     document.getElementById("fin-exp-edit-overlay").hidden = false;
+}
+
+// The date box shows numbers in the browser's own order (11/09 may be either
+// day). The day is also written out in words beside it, so it can't be misread.
+function showDayInWords() {
+    const value = document.getElementById("fin-exp-edit-spent-on").value;
+    document.getElementById("fin-exp-edit-spent-on-words").textContent =
+        value ? new Date(`${value}T12:00`).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" }) : "";
 }
 
 async function saveEdit(e) {
@@ -232,6 +264,7 @@ async function saveEdit(e) {
         kind: document.getElementById("fin-exp-edit-kind").value,
         segment: document.getElementById("fin-exp-edit-segment").value || null,
         description: document.getElementById("fin-exp-edit-description").value,
+        spent_on: document.getElementById("fin-exp-edit-spent-on").value || null,
     };
     const res = await fetch(`/finance/expenses/${editingExpense.id}`, {
         method: "PATCH", headers: authHeaders({ "Content-Type": "application/json" }), body: JSON.stringify(body),
@@ -281,7 +314,8 @@ async function loadAiSetting() {
 function openAdd() {
     document.getElementById("fin-exp-add").hidden = false;
     document.getElementById("fin-exp-review").hidden = true;
-    if (!document.getElementById("fin-exp-cash-date").value) document.getElementById("fin-exp-cash-date").value = today();
+    const cashDate = document.getElementById("fin-exp-cash-date");
+    if (cashDate.value.slice(0, 7) !== viewedMonth()) cashDate.value = defaultCashDate();
     document.getElementById("fin-exp-messages").focus();
 }
 
@@ -320,7 +354,10 @@ async function readPaste() {
             review.choices[item.key] = { category_id: item.suggestion.category_id, kind: item.suggestion.kind,
                                          payee: item.payee || "", remember: false, skip: false, suggested: item.suggestion };
         } else if (item.status === "needs_category") {
-            review.choices[item.key] = { category_id: null, kind: "operating", payee: item.payee || "", remember: true, skip: false };
+            // A person is paid for all sorts of work: a rule would give every
+            // later payment to them this one's category, so it starts off.
+            review.choices[item.key] = { category_id: null, kind: "operating", payee: item.payee || "",
+                                         remember: !item.is_person, skip: false };
         }
     }
     document.getElementById("fin-exp-add").hidden = true;
@@ -330,12 +367,12 @@ async function readPaste() {
     requestSuggestions();
 }
 
-// ---- ✨ DeepSeek suggestions (only when switched on) ----
+// ---- ✨ AI suggestions (only when switched on) ----
 
-// Worth asking only for new business payees and messages the app couldn't
-// read; people, bank transfers and cash are never sent.
+// Worth asking for any payment with no rule yet, and for messages the app
+// couldn't read.
 function hasAiWork() {
-    return review.items.some(i => (i.status === "needs_category" && i.ai_may_see_payee)
+    return review.items.some(i => i.status === "needs_category"
                                   || (i.status === "unrecognised" && i.key.startsWith("message-")));
 }
 
@@ -355,16 +392,19 @@ async function requestSuggestions() {
         renderReview();
         return;
     }
+    // One suggestion per review group (a business's payments share one).
+    const suggestedGroups = new Set();
     let count = 0;
     for (const item of asked.items) {
-        const suggestion = item.status === "needs_category" && item.rule_keys?.length ? data.payees[item.rule_keys[0]] : null;
+        const suggestion = item.status === "needs_category" ? data.payees[item.group_key] : null;
         const choice = asked.choices[item.key];
         // Never overwrite a category the user has already picked.
         if (!suggestion || !choice || choice.category_id) continue;
         Object.assign(choice, { category_id: suggestion.category_id, kind: suggestion.kind, ai_suggested: true,
-                                aiMark: { category_id: suggestion.category_id, kind: suggestion.kind } });
+                                aiMark: { category_id: suggestion.category_id, kind: suggestion.kind,
+                                          why: suggestion.why, confident: suggestion.confident } });
         if (suggestion.description) choice.description = suggestion.description;
-        count++;
+        suggestedGroups.add(item.group_key);
     }
     for (const [key, reading] of Object.entries(data.readings || {})) {
         asked.readings[key] = reading;
@@ -373,17 +413,20 @@ async function requestSuggestions() {
                                              code: reading.code, payee: reading.payee } };
         count++;
     }
-    asked.ai = { state: "done", count };
+    count += suggestedGroups.size;
+    asked.ai = { state: "done", count, source: data.source, claudeFailure: data.claude_failure };
     renderReview();
 }
 
 function aiStatusHtml() {
     const ai = review.ai;
     if (!ai) return "";
-    if (ai.state === "asking") return `<p class="fin-exp-ai-status" role="status">${SPARKLE} Asking DeepSeek for suggestions…</p>`;
+    if (ai.state === "asking") return `<p class="fin-exp-ai-status" role="status">${SPARKLE} Asking Claude for suggestions, from what you chose before…</p>`;
     if (ai.state === "error") return `<p class="fin-exp-ai-status">${esc(ai.text)} Pick categories yourself; nothing else changes.</p>`;
+    // When DeepSeek stood in, say why: Claude's key or credit may need a look.
+    const from = ai.source === "DeepSeek" ? ` by DeepSeek (Claude couldn't answer: ${esc(ai.claudeFailure)})` : " by Claude";
     if (!ai.count) return `<p class="fin-exp-ai-status">${SPARKLE} No suggestions this time.</p>`;
-    return `<p class="fin-exp-ai-status">${SPARKLE} ${ai.count} suggestion${ai.count === 1 ? "" : "s"} added, marked ${SPARKLE}. Check each before saving.</p>`;
+    return `<p class="fin-exp-ai-status">${SPARKLE} ${ai.count} suggestion${ai.count === 1 ? "" : "s"} added${from}, marked ${SPARKLE}. Check each before saving; "best guess" ones most of all.</p>`;
 }
 
 // What a review item is worth: its own amount, or the AI's checked reading.
@@ -391,12 +434,13 @@ function amountOf(item) {
     return Number(item.amount ?? review.readings[item.key]?.amount ?? 0);
 }
 
-// Unknown payees are grouped so each is categorised once. Cash lines have no
-// payee, so each is its own group.
+// Payments to the same business are grouped so each is categorised once.
+// Each payment to a person, and each cash line, is its own group: the server
+// decides (group_key, from finance_logic.review_group_key).
 function needsGroups() {
     const groups = new Map();
     for (const item of review.items.filter(i => i.status === "needs_category")) {
-        const key = item.rule_keys?.length ? item.rule_keys[0] : item.key;
+        const key = item.group_key || item.key;
         if (!groups.has(key)) groups.set(key, []);
         groups.get(key).push(item);
     }
@@ -452,7 +496,7 @@ function renderReview() {
     }
 
     if (groups.length) {
-        parts.push(`<h3 class="fin-exp-sub">Needs a category <span class="muted">· ${groups.length} payee${groups.length === 1 ? "" : "s"}</span></h3>`);
+        parts.push(`<h3 class="fin-exp-sub">Needs a category <span class="muted">· ${groups.length} to choose</span></h3>`);
         parts.push(groups.map(([groupKey, members], index) => {
             const first = members[0];
             const choice = review.choices[first.key];
@@ -462,10 +506,11 @@ function renderReview() {
             <div class="fin-exp-group ${choice.skip ? "is-skipped" : ""}" data-group="${index}">
                 <div class="fin-exp-group-head">
                     <strong>${esc(payeeName(first))}</strong> ${hint}
-                    ${choice.aiMark ? `<span class="fin-exp-ai-tag" data-ai-tag title="Suggested by DeepSeek: check it" ${choice.ai_suggested ? "" : "hidden"}>${SPARKLE} suggested</span>` : ""}
+                    ${choice.aiMark ? `<span class="fin-exp-ai-tag ${choice.aiMark.confident ? "" : "is-guess"}" data-ai-tag title="Suggested by AI: check it" ${choice.ai_suggested ? "" : "hidden"}>${SPARKLE} ${choice.aiMark.confident ? "suggested" : "best guess"}</span>` : ""}
                     <span class="muted">· ${members.length} payment${members.length === 1 ? "" : "s"} · ${money(total)}</span>
                     ${first.account ? `<div class="cell-sub">Account ${esc(first.account)}</div>` : ""}
                     ${choice.aiMark && choice.description ? `<div class="cell-sub">${SPARKLE} ${esc(choice.description)}</div>` : ""}
+                    ${choice.aiMark?.why ? `<div class="cell-sub">Why: ${esc(choice.aiMark.why)}</div>` : ""}
                 </div>
                 <ul class="fin-exp-group-rows">${members.map(m => `<li>${itemLine(m)}</li>`).join("")}</ul>
                 <div class="fin-exp-group-controls">
@@ -542,6 +587,17 @@ function chosenToSave() {
     return { toSave, missing };
 }
 
+// The day an item will count on: the message's own date, the AI's checked
+// reading of it, or the cash date for cash lines.
+function countsOn(item) {
+    return item.spent_on || review.readings[item.key]?.spent_on || review.text.cash_date || today();
+}
+
+// The months the chosen items will count in, oldest first.
+function monthsOf(items) {
+    return [...new Set(items.map(i => countsOn(i).slice(0, 7)))].sort();
+}
+
 function renderSaveSummary() {
     const { toSave, missing } = chosenToSave();
     const total = toSave.reduce((sum, i) => sum + amountOf(i), 0);
@@ -549,7 +605,13 @@ function renderSaveSummary() {
     let text = toSave.length ? `Save ${toSave.length} expense${toSave.length === 1 ? "" : "s"} · ${money(total)}` : "Nothing chosen to save yet";
     if (fees) text += ` (+ ${money(fees)} fees)`;
     if (missing.length) text += ` · ${missing.length} still need a category`;
-    document.getElementById("fin-exp-save-summary").textContent = text;
+    // Each expense counts in the month its money left, from the message's
+    // date. Said here, and flagged when it isn't the month on screen, so a
+    // message from another month is never a surprise after saving.
+    const months = monthsOf(toSave);
+    const elsewhere = months.some(m => m !== viewedMonth());
+    const where = months.length ? ` · counts in <span class="${elsewhere ? "fin-exp-month-elsewhere" : ""}">${esc(months.map(monthLabel).join(", "))}</span>` : "";
+    document.getElementById("fin-exp-save-summary").innerHTML = esc(text) + where;
     document.getElementById("fin-exp-save-btn").disabled = !toSave.length || missing.length > 0;
 }
 
@@ -608,9 +670,11 @@ async function saveReview() {
     }
     const result = await res.json();
     forgetReports();
-    // Show the month the newest saved expense falls in.
-    const newest = toSave.map(i => i.spent_on || review.readings[i.key]?.spent_on || review.text.cash_date || today()).sort().pop();
-    let text = `Saved ${result.saved} expense${result.saved === 1 ? "" : "s"}, ${money(result.total)}.`;
+    // Show the month the newest saved expense falls in, and say so.
+    const months = monthsOf(toSave);
+    const newest = months[months.length - 1];
+    let text = `Saved ${result.saved} expense${result.saved === 1 ? "" : "s"}, ${money(result.total)}, in ${months.map(monthLabel).join(", ")}.`;
+    if (newest !== viewedMonth()) text += ` Now showing ${monthLabel(newest)}.`;
     if (result.skipped_references.length) text += ` ${result.skipped_references.length} had just been saved by someone else and were skipped.`;
     if (result.rules_saved) text += ` ${result.rules_saved} payee${result.rules_saved === 1 ? "" : "s"} remembered.`;
     document.getElementById("fin-exp-messages").value = "";
@@ -618,7 +682,7 @@ async function saveReview() {
     document.getElementById("fin-exp-note").value = "";
     closeAdd();
     showMessage("fin-exp-page-msg", text, false);
-    const target = `finance-expenses/${newest.slice(0, 7)}`;
+    const target = `finance-expenses/${newest}`;
     // navigate() does nothing for the page already showing, so reload by hand.
     if (location.hash === "#/" + target) loadMonth();
     else navigate(target, { replace: true });
@@ -661,6 +725,7 @@ export function initFinanceExpenses() {
     });
 
     document.getElementById("fin-exp-edit-form").addEventListener("submit", saveEdit);
+    document.getElementById("fin-exp-edit-spent-on").addEventListener("input", showDayInWords);
     document.getElementById("fin-exp-edit-cancel").addEventListener("click", () => {
         document.getElementById("fin-exp-edit-overlay").hidden = true;
     });

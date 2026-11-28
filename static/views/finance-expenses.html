@@ -24,6 +24,11 @@
                     </select>
                 </label>
                 <input type="text" id="fin-exp-edit-description" placeholder="Description (optional)" maxlength="300">
+                <label class="fin-exp-label">Counts on
+                    <input type="date" class="control" id="fin-exp-edit-spent-on" required>
+                    <strong class="fin-exp-day-words" id="fin-exp-edit-spent-on-words"></strong>
+                    <span class="form-hint">The day the money left, from the message. Move it only to count it in another month; the message keeps the real date.</span>
+                </label>
                 <details class="fin-exp-source">
                     <summary>Original message</summary>
                     <pre id="fin-exp-edit-source"></pre>

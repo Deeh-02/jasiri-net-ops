@@ -1,6 +1,7 @@
-"""DeepSeek help on the Expenses review (db/finance_ai.py, routers/finance.py's
-/suggest). DeepSeek is faked: these check what is sent, what is accepted
-back, and that nothing it says can set an amount, code or date unchecked.
+"""AI help on the Expenses review (db/finance_ai.py, routers/finance.py's
+/suggest). Claude and DeepSeek are faked: these check what is sent, what is
+accepted back, that DeepSeek answers when Claude can't, and that nothing
+either says can set an amount, code or date unchecked.
 Names, numbers and codes are made up."""
 import json
 import os
@@ -9,7 +10,7 @@ from datetime import date
 from decimal import Decimal
 from unittest import mock
 
-from db import deepseek, finance_ai, finance_logic
+from db import claude, deepseek, finance_ai, finance_logic
 from db.finance_messages import read_cash_lines, read_messages
 from routers import finance as api
 
@@ -46,13 +47,37 @@ class WhatIsSent(unittest.TestCase):
         self.assertEqual(payload["payees"][1]["account"], "smstopup")
         self.assertEqual(ids["p1"], "SAMPLE PETROLEUM LIMITED")
 
-    def test_people_bank_transfers_and_cash_are_never_sent(self):
+    def test_people_bank_transfers_and_cash_lines_are_sent_without_numbers(self):
         payload, _ = self.payload(f"{SEND}\n{BANK}", cash="lunch 300")
-        self.assertEqual(payload["payees"], [])
-        self.assertFalse(finance_ai.has_work(payload))
+        self.assertEqual([(p["payee"], p["type"], p["is_person"]) for p in payload["payees"]],
+                         [("JANE DOE", "send_money", True), (None, "bank_transfer", False), (None, "cash", False)])
+        self.assertEqual(payload["payees"][2]["what_for"], "lunch")
         sent = json.dumps(payload)
-        for private in ("JANE", "0700000002", "9001", "lunch"):
+        for private in ("0700000002", "9001"):
             self.assertNotIn(private, sent)
+
+    def test_each_payment_to_a_person_is_asked_about_on_its_own(self):
+        second_send = SEND.replace("QA1BC2DE6J", "QA1BC2DE6K").replace("5,000.00", "700.00")
+        second_till = TILL.replace("QA1BC2DE4G", "QA1BC2DE4H")
+        payload, ids = self.payload(f"{SEND}\n{second_send}\n{TILL}\n{second_till}")
+        self.assertEqual([(p["payee"], len(p["payments"])) for p in payload["payees"]],
+                         [("JANE DOE", 1), ("JANE DOE", 1), ("Sample Petroleum Limited", 2)])
+        self.assertEqual(ids["p1"], "QA1BC2DE6J")
+        self.assertEqual(ids["p3"], "SAMPLE PETROLEUM LIMITED")
+
+    def test_past_choices_go_with_the_payee_and_as_examples_without_numbers(self):
+        history = {"JANE DOE": [{"category": "Salaries", "kind": "operating", "payments": 3, "total": Decimal("9000"),
+                                 "descriptions": ["Site visit, call 0712345678"]}]}
+        examples = [{"payee": "JANE DOE", "category": "Salaries", "kind": "operating",
+                     "description": "Labour 0712345678", "amount": Decimal("3000.00")}]
+        payload, _ = finance_ai.build_request(review(SEND), "", CATEGORIES, history, examples)
+        self.assertEqual(payload["payees"][0]["history"][0]["category"], "Salaries")
+        self.assertEqual(payload["examples"][0]["amount"], "3000.00")
+        self.assertNotIn("0712345678", json.dumps(payload))
+
+    def test_history_is_looked_up_for_named_payees_only(self):
+        self.assertEqual(finance_ai.history_keys(review(f"{SEND}\n{BANK}\n{TILL}", cash="lunch 300")),
+                         ["JANE DOE", "SAMPLE PETROLEUM LIMITED"])
 
     def test_an_account_that_is_a_phone_number_is_left_out(self):
         payload, _ = self.payload(PAYBILL_PHONE_ACCOUNT)
@@ -87,9 +112,25 @@ class WhatIsAcceptedBack(unittest.TestCase):
         result = self.parse({"payees": [{"id": "p1", "category": "transport & fuel", "kind": "operating"}]})
         self.assertEqual(result["payees"]["SAMPLE PETROLEUM LIMITED"]["category_id"], 1)
 
-    def test_an_invented_category_becomes_other(self):
-        result = self.parse({"payees": [{"id": "p1", "category": "Vehicle running costs"}]})
+    def test_an_invented_category_becomes_other_and_not_confident(self):
+        result = self.parse({"payees": [{"id": "p1", "category": "Vehicle running costs", "confident": True}]})
         self.assertEqual(result["payees"]["SAMPLE PETROLEUM LIMITED"]["category_id"], 9)
+        self.assertFalse(result["payees"]["SAMPLE PETROLEUM LIMITED"]["confident"])
+
+    def test_why_and_confident_are_kept(self):
+        result = self.parse({"payees": [{"id": "p1", "category": "Transport & fuel", "why": "19 past payments were fuel",
+                                         "confident": True}]})
+        self.assertEqual(result["payees"]["SAMPLE PETROLEUM LIMITED"]["why"], "19 past payments were fuel")
+        self.assertTrue(result["payees"]["SAMPLE PETROLEUM LIMITED"]["confident"])
+
+    def test_confident_must_be_a_real_true(self):
+        result = self.parse({"payees": [{"id": "p1", "category": "Transport & fuel", "confident": "yes"}]})
+        self.assertFalse(result["payees"]["SAMPLE PETROLEUM LIMITED"]["confident"])
+
+    def test_the_schema_offers_only_the_listed_categories(self):
+        schema = finance_ai.reply_schema(["Transport & fuel", "Other"])
+        self.assertEqual(schema["properties"]["payees"]["items"]["properties"]["category"]["enum"],
+                         ["Transport & fuel", "Other"])
 
     def test_a_strange_kind_becomes_operating(self):
         result = self.parse({"payees": [{"id": "p2", "category": "Airtime & SMS", "kind": "monthly"}]})
@@ -183,37 +224,81 @@ class SavingAReading(unittest.TestCase):
 
 
 class TheCall(unittest.TestCase):
-    def test_one_call_and_only_checked_readings_come_back(self):
+    TILL_REPLY = {"payees": [{"id": "p1", "category": "Transport & fuel", "kind": "operating", "description": "Generator fuel",
+                              "why": "fuel station", "confident": True}],
+                  "messages": [{"id": "m1", "amount_text": "2,350.00", "date_text": "03-11-2026", "code": "QZ9XY8WV7U",
+                                "payee": None}]}
+
+    def setUp(self):
+        keys = mock.patch.object(finance_ai.claude, "is_configured", return_value=True)
+        deepseek_key = mock.patch.object(finance_ai.deepseek, "is_configured", return_value=True)
+        keys.start(), deepseek_key.start()
+        self.addCleanup(keys.stop)
+        self.addCleanup(deepseek_key.stop)
+
+    def test_claude_answers_and_only_checked_readings_come_back(self):
         items = review(f"{TILL}\n{ODD}")
-        reply = {"payees": [{"id": "p1", "category": "Transport & fuel", "kind": "operating", "description": "Generator fuel"}],
-                 "messages": [{"id": "m1", "amount_text": "2,350.00", "date_text": "03-11-2026", "code": "QZ9XY8WV7U"}]}
-        with mock.patch.object(finance_ai.deepseek, "chat", return_value={"content": json.dumps(reply)}) as chat:
+        with mock.patch.object(finance_ai.claude, "ask_json", return_value=json.dumps(self.TILL_REPLY)) as ask, \
+             mock.patch.object(finance_ai.deepseek, "chat") as chat:
             result = finance_ai.suggest(items, "fuel is for the generator", CATEGORIES, TODAY)
-        self.assertEqual(chat.call_count, 1)
-        self.assertTrue(chat.call_args.kwargs["json_output"])
+        self.assertEqual(ask.call_count, 1)
+        chat.assert_not_called()
+        self.assertEqual(result["source"], "Claude")
+        self.assertIsNone(result["claude_failure"])
         self.assertEqual(result["payees"]["SAMPLE PETROLEUM LIMITED"]["description"], "Generator fuel")
         self.assertEqual(result["readings"]["message-1"]["amount"], Decimal("2350.00"))
 
+    def test_deepseek_answers_when_claude_fails(self):
+        with mock.patch.object(finance_ai.claude, "ask_json", side_effect=claude.ClaudeError("timeout")), \
+             mock.patch.object(finance_ai.deepseek, "chat", return_value={"content": json.dumps(self.TILL_REPLY)}) as chat:
+            result = finance_ai.suggest(review(TILL), "", CATEGORIES, TODAY)
+        self.assertTrue(chat.call_args.kwargs["json_output"])
+        self.assertEqual((result["source"], result["claude_failure"]), ("DeepSeek", "it took too long"))
+        self.assertEqual(result["payees"]["SAMPLE PETROLEUM LIMITED"]["category_id"], 1)
+
+    def test_deepseek_answers_when_claude_replies_with_garble(self):
+        with mock.patch.object(finance_ai.claude, "ask_json", return_value="not json"), \
+             mock.patch.object(finance_ai.deepseek, "chat", return_value={"content": json.dumps(self.TILL_REPLY)}):
+            self.assertEqual(finance_ai.suggest(review(TILL), "", CATEGORIES, TODAY)["source"], "DeepSeek")
+
+    def test_with_no_claude_key_deepseek_is_asked_straight_away(self):
+        with mock.patch.object(finance_ai.claude, "is_configured", return_value=False), \
+             mock.patch.object(finance_ai.claude, "ask_json") as ask, \
+             mock.patch.object(finance_ai.deepseek, "chat", return_value={"content": json.dumps(self.TILL_REPLY)}):
+            result = finance_ai.suggest(review(TILL), "", CATEGORIES, TODAY)
+        ask.assert_not_called()
+        self.assertEqual(result["source"], "DeepSeek")
+
+    def test_both_failing_is_a_plain_message(self):
+        with mock.patch.object(finance_ai.claude, "ask_json", side_effect=claude.ClaudeError("refused")), \
+             mock.patch.object(finance_ai.deepseek, "chat", side_effect=deepseek.DeepSeekError("auth")):
+            with self.assertRaises(finance_ai.Unavailable) as raised:
+                finance_ai.suggest(review(TILL), "", CATEGORIES, TODAY)
+        self.assertIn("Claude failed (it declined)", str(raised.exception))
+        self.assertIn("DeepSeek failed (the key or the account's credit needs checking)", str(raised.exception))
+
     def test_a_reading_that_fails_the_check_is_left_out(self):
-        items = review(ODD)
-        reply = {"messages": [{"id": "m1", "amount_text": "2,400.00", "date_text": "03-11-2026", "code": "QZ9XY8WV7U"}]}
-        with mock.patch.object(finance_ai.deepseek, "chat", return_value={"content": json.dumps(reply)}):
-            self.assertEqual(finance_ai.suggest(items, "", CATEGORIES, TODAY)["readings"], {})
+        reply = {"payees": [], "messages": [{"id": "m1", "amount_text": "2,400.00", "date_text": "03-11-2026",
+                                             "code": "QZ9XY8WV7U", "payee": None}]}
+        with mock.patch.object(finance_ai.claude, "ask_json", return_value=json.dumps(reply)):
+            self.assertEqual(finance_ai.suggest(review(ODD), "", CATEGORIES, TODAY)["readings"], {})
 
     def test_no_call_when_there_is_nothing_to_ask(self):
-        with mock.patch.object(finance_ai.deepseek, "chat") as chat:
-            finance_ai.suggest(review(f"{SEND}\n{BANK}"), "", CATEGORIES, TODAY)
+        rules = {"SAMPLE PETROLEUM LIMITED": {"category_id": 1, "kind": "operating"}}
+        items = finance_logic.build_review(read_messages(TILL, TODAY), [], rules, set(), CATEGORIES)
+        with mock.patch.object(finance_ai.claude, "ask_json") as ask, mock.patch.object(finance_ai.deepseek, "chat") as chat:
+            finance_ai.suggest(items, "", CATEGORIES, TODAY)
+        ask.assert_not_called()
         chat.assert_not_called()
 
 
 class Switch(unittest.TestCase):
     def test_off_unless_switched_on_and_a_key_is_set(self):
-        with mock.patch.dict(os.environ, {"FINANCE_AI_ENABLED": "", "DEEPSEEK_API_KEY": "x"}):
-            self.assertFalse(finance_ai.is_enabled())
-        with mock.patch.dict(os.environ, {"FINANCE_AI_ENABLED": "true", "DEEPSEEK_API_KEY": ""}):
-            self.assertFalse(finance_ai.is_enabled())
-        with mock.patch.dict(os.environ, {"FINANCE_AI_ENABLED": "true", "DEEPSEEK_API_KEY": "x"}):
-            self.assertTrue(finance_ai.is_enabled())
+        for flag, anthropic_key, deepseek_key, expected in (("", "x", "x", False), ("true", "", "", False),
+                                                            ("true", "x", "", True), ("true", "", "x", True)):
+            with mock.patch.dict(os.environ, {"FINANCE_AI_ENABLED": flag, "ANTHROPIC_API_KEY": anthropic_key,
+                                              "DEEPSEEK_API_KEY": deepseek_key}):
+                self.assertEqual(finance_ai.is_enabled(), expected, (flag, anthropic_key, deepseek_key))
 
 
 class SuggestEndpoint(unittest.TestCase):
@@ -221,7 +306,8 @@ class SuggestEndpoint(unittest.TestCase):
 
     def call(self):
         body = api.SuggestExpenses(messages=TILL, note="")
-        with mock.patch.object(api, "_review", return_value=(review(TILL), CATEGORIES, TODAY)):
+        with mock.patch.object(api, "_review", return_value=(review(TILL), CATEGORIES, TODAY)), \
+             mock.patch.object(api.finance_expenses, "ai_context", return_value=({}, [])):
             return api.suggest_expenses(body, current_user=self.ADMIN)
 
     def test_switched_off_says_so_and_calls_nothing(self):
@@ -230,14 +316,55 @@ class SuggestEndpoint(unittest.TestCase):
             self.assertEqual(self.call(), {"enabled": False})
         suggest.assert_not_called()
 
-    def test_a_deepseek_failure_is_a_plain_message_not_an_error(self):
+    def test_no_ai_answering_is_a_plain_message_not_an_error(self):
         with mock.patch.object(api.finance_ai, "is_enabled", return_value=True), \
-             mock.patch.object(api.finance_ai, "suggest", side_effect=deepseek.DeepSeekError("timeout")):
+             mock.patch.object(api.finance_ai, "suggest", side_effect=finance_ai.Unavailable("Neither answered.")):
             result = self.call()
-        self.assertTrue(result["enabled"])
-        self.assertIn("too long", result["error"])
-        self.assertNotIn("deepseek_api_key", result["error"].lower())
+        self.assertEqual(result, {"enabled": True, "error": "Neither answered."})
 
+    def test_the_past_choices_are_passed_on(self):
+        history = {"SAMPLE PETROLEUM LIMITED": []}
+        body = api.SuggestExpenses(messages=TILL, note="")
+        with mock.patch.object(api.finance_ai, "is_enabled", return_value=True), \
+             mock.patch.object(api, "_review", return_value=(review(TILL), CATEGORIES, TODAY)), \
+             mock.patch.object(api.finance_expenses, "ai_context", return_value=(history, ["example"])) as context, \
+             mock.patch.object(api.finance_ai, "suggest", return_value={"payees": {}, "readings": {}}) as suggest:
+            api.suggest_expenses(body, current_user=self.ADMIN)
+        context.assert_called_once_with(["SAMPLE PETROLEUM LIMITED"])
+        self.assertEqual(suggest.call_args.args[4:], (history, ["example"]))
+
+
+
+class MovingTheDay(unittest.TestCase):
+    """The edit box may move the day an expense counts on (routers/finance.py,
+    edit_expense); the amount and code still never change."""
+    ADMIN = {"id": 1, "role": "admin"}
+
+    def edit(self, **fields):
+        body = api.ExpenseEdit(category_id=1, kind="operating", **fields)
+        with mock.patch.object(api, "_categories", return_value=CATEGORIES), \
+             mock.patch.object(api, "now_eat", return_value=mock.Mock(date=lambda: TODAY)), \
+             mock.patch.object(api.finance_expenses, "update_expense", return_value=True) as update, \
+             mock.patch.object(api.finance_expenses, "get_expense", return_value={}):
+            api.edit_expense(7, body, current_user=self.ADMIN)
+        return update.call_args.args[1]
+
+    def test_a_new_day_is_saved(self):
+        self.assertEqual(self.edit(spent_on=date(2026, 11, 9))["spent_on"], date(2026, 11, 9))
+
+    def test_no_day_sent_leaves_it_alone(self):
+        self.assertNotIn("spent_on", self.edit())
+
+    def test_a_future_day_is_refused(self):
+        with self.assertRaises(api.HTTPException) as raised:
+            self.edit(spent_on=date(2026, 12, 1))
+        self.assertEqual(raised.exception.status_code, 400)
+
+    def test_the_day_is_editable_but_amount_and_code_are_not(self):
+        from db import finance_expenses
+        self.assertIn("spent_on", finance_expenses.EDITABLE_FIELDS)
+        self.assertNotIn("amount", finance_expenses.EDITABLE_FIELDS)
+        self.assertNotIn("reference", finance_expenses.EDITABLE_FIELDS)
 
 if __name__ == "__main__":
     unittest.main()

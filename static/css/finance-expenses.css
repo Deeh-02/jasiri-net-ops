@@ -83,6 +83,11 @@
     font-weight: 600;
 }
 
+/* A month other than the one on screen: the save lands somewhere else. */
+.fin-exp-month-elsewhere {
+    color: var(--warn);
+}
+
 /* Review: one card per unknown payee */
 .fin-exp-sub {
     font-size: 14px;
@@ -338,4 +343,18 @@
         min-width: 0;
         flex: 1 1 100%;
     }
+}
+
+/* The AI wasn't sure (a person paid for many kinds of work, nothing in the
+   note): same tag, in the warning colour. */
+.fin-exp-ai-tag.is-guess {
+    color: var(--warn);
+    border-color: color-mix(in srgb, var(--warn) 40%, transparent);
+}
+
+/* Edit box: the chosen day in words, under the date box. */
+.fin-exp-day-words {
+    display: block;
+    margin-top: 4px;
+    font-size: 13px;
 }

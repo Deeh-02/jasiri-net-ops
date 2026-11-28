@@ -9,6 +9,27 @@ and in `phase.md`'s own per-phase writeups.
 
 Started 2026-11-15 at the owner's request, after Phase 6 was merged to `main`.
 
+### Finance Expenses: Claude suggests categories, learning from your own choices (2026-11-28)
+- **AI suggestions are on (Claude first, DeepSeek as back-up).** Claude Sonnet 5.5 (high effort)
+  suggests a category for every payment with no rule yet: businesses, people, bank transfers and
+  cash lines. If Claude is down, refuses or garbles its reply, DeepSeek answers instead, and the
+  review says which one answered. Needs `FINANCE_AI_ENABLED=true` on Render.
+- **It learns from what you save.** Each question carries how that payee was categorised before
+  and your latest 150 expenses, so a corrected category shapes the next suggestion with no rule.
+  Each suggestion shows a short "Why". When it can't tell (someone paid for many kinds of work,
+  nothing in the note), it says **best guess**.
+- **People are sorted one payment at a time.** Each payment to a person gets its own category,
+  and "Remember for next time" starts off for people, so one payment can't fix their category
+  for good. People's names now go to the AI (phone numbers and balances still never do).
+- **Which month it counts in is said up front.** The save bar names the month(s) the expenses
+  count in (from each message's date) and highlights one that isn't on screen; after saving, the
+  message names the month it switched to. Cash lines start on the month you're viewing.
+- **The edit box can move the day an expense counts on**, written out in words so 11/09 can't be
+  misread. The change is logged; the original message keeps the real date.
+- Data fixed by hand the same day: expense UI9GX5KLMF (KSh 2,000, Derrick Weru) moved from
+  11 Sep to 9 Nov 2026 at the owner's request, and the "Derrick Weru → Power & solar" rule
+  deleted. Both are in `finance_audit_log`. No migration.
+
 ### Network Health: Inside links by cable, both ends (2026-11-23)
 - The **Inside links** table is now **one row per physical cable** with both ends, because a
   port can only count errors on frames it *receives*: damage on the way A → B shows only at B.

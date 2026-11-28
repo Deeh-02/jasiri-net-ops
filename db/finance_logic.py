@@ -43,8 +43,19 @@ def default_description(item):
     return None
 
 
+def review_group_key(key, item):
+    """Which payments on the review screen share one category choice (and one
+    AI suggestion): every payment to the same business, by its rule key. A
+    person is paid for all sorts of work, so each payment to a person, and
+    each cash line, is a choice of its own."""
+    if item.get("is_person") or not item.get("rule_keys"):
+        return key
+    return item["rule_keys"][0]
+
+
 def build_review(message_items, cash_items, rules, existing_references, categories):
-    """Every pasted item with a review status and a stable key:
+    """Every pasted item with a review status, a stable key and the group
+    key its category choice is shared under (review_group_key):
       ready           a category is suggested (rule, keyword or message type)
       needs_category  nothing known about this payee yet
       duplicate       its code is already saved: skipped
@@ -67,6 +78,7 @@ def build_review(message_items, cash_items, rules, existing_references, categori
             review.append(entry)
             continue
         suggestion = _suggestion(item, rules, category_ids_by_name)
+        entry["group_key"] = review_group_key(key, item)
         entry["suggestion"] = suggestion
         entry["status"] = "ready" if suggestion else "needs_category"
         entry["description"] = default_description(item)

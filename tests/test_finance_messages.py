@@ -32,7 +32,6 @@ class ReadingOneMessage(unittest.TestCase):
         self.assertEqual(r["spent_on"], date(2026, 10, 13))
         self.assertEqual((r["payee"], r["account"]), ("ACME SUPPLIES LIMITED", "254700000001"))
         self.assertEqual(r["rule_keys"], ["ACME SUPPLIES LIMITED|254700000001", "ACME SUPPLIES LIMITED"])
-        self.assertTrue(r["ai_may_see_payee"])
 
     def test_till_drops_the_trailing_dots(self):
         r = read_message(TILL, TODAY)
@@ -43,7 +42,6 @@ class ReadingOneMessage(unittest.TestCase):
         r = read_message(SEND, TODAY)
         self.assertEqual((r["message_type"], r["payee"]), ("send_money", "JANE DOE"))
         self.assertTrue(r["is_person"])
-        self.assertFalse(r["ai_may_see_payee"])
         self.assertNotIn("0700000002", r["payee"])
 
     def test_a_name_in_the_message_is_the_payee(self):
@@ -73,7 +71,6 @@ class ReadingOneMessage(unittest.TestCase):
         self.assertEqual(r["label"], "Bank A/c 0*****9001")
         self.assertEqual(r["rule_keys"], ["BANK A/C 0*****9001"])
         self.assertEqual(r["spent_on"], date(2026, 10, 10))
-        self.assertFalse(r["ai_may_see_payee"])
 
     def test_bank_transfer_to_a_phone_is_a_person(self):
         r = read_message(BANK_PHONE, TODAY)

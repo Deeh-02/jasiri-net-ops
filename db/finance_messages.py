@@ -97,11 +97,10 @@ _FEE = re.compile(r"Transaction cost,?\s*(?:Ksh|KES)\s?(?P<fee>[\d,]+(?:\.\d{2})
 _REVERSAL = re.compile(r"revers", re.IGNORECASE)
 _MONEY_IN = re.compile(r"You have received|received (?:Ksh|KES)", re.IGNORECASE)
 
-# Payees whose name says nothing to an outside service and may be a private
-# person: never sent to the AI (the user classifies them once).
+# Payees who are private people. A person may be paid for any kind of work,
+# so each payment to one gets its own category choice on the review screen
+# (db/finance_logic.py, review_group_key).
 _PERSON_TYPES = {"send_money"}
-# Business names the AI may later be asked about (Phase 7B DeepSeek step).
-_BUSINESS_TYPES = {"paybill", "till", "merchant_receipt"}
 
 
 def _money(text):
@@ -197,7 +196,6 @@ def read_message(text, today):
             "account": account,
             "bank_txn": groups.get("bank_txn"),
             "is_person": is_person,
-            "ai_may_see_payee": message_type in _BUSINESS_TYPES,
             "method": "bank" if message_type == "bank_transfer" else "mpesa",
             "rule_keys": rule_keys,
             "source_message": text,
@@ -281,7 +279,7 @@ def read_cash_line(line):
                 "reason": "Say what the money was for, like: fuel 2000"}
     return {"status": "expense", "message_type": "cash", "reference": None, "amount": amount,
             "fee": None, "payee": None, "label": description, "description": description, "method": "cash",
-            "is_person": False, "ai_may_see_payee": False, "rule_keys": [],
+            "is_person": False, "rule_keys": [],
             "keyword_category": cash_category(description), "source_message": line, "warnings": []}
 
 

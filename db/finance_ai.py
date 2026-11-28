@@ -1,42 +1,58 @@
-"""DeepSeek help on the Expenses review screen (Phase 7B). It SUGGESTS, never
+"""AI help on the Expenses review screen (Phase 7B). It SUGGESTS, never
 decides: every suggestion is shown with a ✨ and saved only when the user
 saves, and nothing it says can set an amount, a code or a date by itself.
 
+Who answers: Claude (Sonnet 5.5, high effort, db/claude.py) first. When
+Claude fails, refuses or replies with something unusable, DeepSeek
+(db/deepseek.py) is asked the same question instead. The page says which one
+answered.
+
 What it is asked, in ONE call per paste:
-  - a category (from the allowed list only) and type for each business payee
-    the app hasn't seen before (paybill, till, payee-side receipts);
+  - a category (from the allowed list only) and type for every payment the
+    app has no rule for: businesses, people, bank transfers and cash lines;
   - to point at the amount, date and code in messages the code couldn't read.
     It must quote them exactly as written; verify_reading() then checks each
     quote is really in the message and reads the date itself. A reading that
     doesn't check out is dropped, and the same check runs again on save;
   - the user's optional note, as context for both.
 
-What it is never sent: people paid by Send Money, bank transfers (a masked
-account says nothing and may be a person), cash lines, phone numbers,
-balances. Accounts go only when they look like a code ("smstopup"), not a
-phone number or a person's name.
+What it learns from: the owner's own past choices, sent with each question
+(finance_expenses.ai_context): how each payee in the paste was categorised
+before, and the latest expenses as examples. So a category the owner
+corrects and saves shapes the next suggestion, with no rule needed. That
+matters for people, who are paid for all sorts of work: a rule would always
+give them the same category.
 
-Off unless FINANCE_AI_ENABLED is true AND DEEPSEEK_API_KEY is set: payee
-names leave the server when it's on (spec section 5). With it off, or when a
-call fails, the review works exactly as before from rules and the user.
+What it is never sent: phone numbers and balances (scrub()), accounts that
+look like a phone number or a name. People's names do go, by the owner's
+choice on 2026-11-28, to both Claude and DeepSeek.
+
+Off unless FINANCE_AI_ENABLED is true AND a key for Claude or DeepSeek is
+set. With it off, or when both fail, the review works exactly as before from
+rules and the user.
 """
 import json
+import logging
 import os
 import re
 from datetime import date
 from decimal import Decimal, InvalidOperation
 
-from db import deepseek
+from db import claude, deepseek
+from db.finance_messages import payee_key
+
+log = logging.getLogger(__name__)
 
 MAX_NOTE_LENGTH = 500
 MAX_PAYEES_PER_CALL = 60
 MAX_MESSAGES_PER_CALL = 15
+MAX_PAYMENTS_SHOWN = 5
 FALLBACK_CATEGORY = "Other"
 
 
 def is_enabled():
     flag = os.environ.get("FINANCE_AI_ENABLED", "").strip().lower()
-    return flag in ("1", "true", "yes", "on") and deepseek.is_configured()
+    return flag in ("1", "true", "yes", "on") and (claude.is_configured() or deepseek.is_configured())
 
 
 # ---- Keeping private details out of what is sent ----
@@ -75,42 +91,123 @@ WiFi hotspots) sort its business expenses. Reply with one JSON object only, no o
 
 You get:
 - "categories": the only allowed category names.
-- "payees": businesses it paid, with how many payments and the total in KSh. For each, \
-pick the best category name EXACTLY as written in "categories" (if unsure, use "Other"), \
-a "kind": "capital" only for equipment bought to keep for years (routers, OLTs, solar \
-panels, vehicles, tools), otherwise "operating", and an optional short "description" \
-(at most 8 words) only if the note or the name makes the purpose clear.
+- "examples": the owner's own recent expenses, newest first, as they categorised them. \
+They show this business's habits (what counts as "Network equipment" rather than "Spares \
+& repairs", who is paid a salary, and so on). Follow those habits over general rules.
+- "payees": payments to categorise. Each has who was paid ("payee", null when the message \
+gives no name), the message "type" (paybill, till, merchant_receipt, send_money, \
+bank_transfer, airtime or cash), "is_person" (a private person, not a business), the \
+"payments" (amount in KSh and date), "what_for" (the owner's own words, on cash lines) and \
+"history": how earlier payments to this same payee were categorised, most used first, \
+with some of their descriptions. For each, give:
+  "category": the best name EXACTLY as written in "categories" ("Other" only if nothing fits);
+  "kind": "capital" only for equipment bought to keep for years (routers, OLTs, solar \
+panels, vehicles, tools), otherwise "operating";
+  "description": at most 8 words, only if the note, the name or what_for makes the \
+purpose clear, otherwise null;
+  "why": at most 12 words on what the choice rests on, e.g. "18 of 19 past payments were fuel";
+  "confident": true only when the note, the history or the name makes the category clear. \
+A person paid for many kinds of work (history spread over several categories) with \
+nothing in the note about this payment: pick the likeliest from the history and the \
+amount, and give false.
 - "messages": payment messages the app couldn't read. For each that is clearly money \
 PAID OUT, copy from the message exactly as written: "amount_text" (the amount paid, \
 without the currency word), "date_text" (the date), "code" (the transaction code or \
 reference), and "payee" (the business name, or null). Copy characters exactly; never \
 work anything out. If it is not money paid out, or any of those is missing, give null \
-for that message.
-- "note": what the owner says about this batch; use it as context.
+for those fields.
+- "note": what the owner says about this batch. It outranks the history.
 
 Reply shape:
-{"payees": [{"id": "p1", "category": "...", "kind": "operating", "description": null}],
+{"payees": [{"id": "p1", "category": "...", "kind": "operating", "description": null, \
+"why": "...", "confident": true}],
  "messages": [{"id": "m1", "amount_text": "1,500.00", "date_text": "5/11/26", "code": "...", "payee": "..."}]}"""
 
 
-def build_request(review, note, categories):
-    """(payload sent to DeepSeek, id -> group key / item key). Payees are the
-    'needs_category' business groups only; messages are the unrecognised ones."""
+def reply_schema(category_names):
+    """The reply shape as a JSON schema, for Claude, whose API holds the
+    reply to it. (DeepSeek only has the shape in PROMPT, so parse_reply
+    checks every field either way.)"""
+    text_or_null = {"anyOf": [{"type": "string"}, {"type": "null"}]}
+    payee = {
+        "type": "object",
+        "properties": {
+            "id": {"type": "string"},
+            "category": {"type": "string", "enum": list(category_names)},
+            "kind": {"type": "string", "enum": ["operating", "capital"]},
+            "description": text_or_null,
+            "why": {"type": "string"},
+            "confident": {"type": "boolean"},
+        },
+        "required": ["id", "category", "kind", "description", "why", "confident"],
+        "additionalProperties": False,
+    }
+    message = {
+        "type": "object",
+        "properties": {"id": {"type": "string"}, "amount_text": text_or_null, "date_text": text_or_null,
+                       "code": text_or_null, "payee": text_or_null},
+        "required": ["id", "amount_text", "date_text", "code", "payee"],
+        "additionalProperties": False,
+    }
+    return {
+        "type": "object",
+        "properties": {"payees": {"type": "array", "items": payee}, "messages": {"type": "array", "items": message}},
+        "required": ["payees", "messages"],
+        "additionalProperties": False,
+    }
+
+
+def history_keys(review):
+    """The payee names whose past expenses the AI should see: every named
+    payee still needing a category."""
+    return sorted({payee_key(i["payee"]) for i in review if i["status"] == "needs_category" and i.get("payee")})
+
+
+def _past_choices(entries):
+    """A payee's history, as sent: no phone numbers in the descriptions."""
+    return [{"category": e["category"], "kind": e["kind"], "payments": e["payments"], "total": str(e["total"]),
+             "descriptions": [scrub(d)[:120] for d in e["descriptions"]]} for e in entries]
+
+
+def _example(row):
+    return {"payee": scrub(row["payee"]) or None, "category": row["category"], "kind": row["kind"],
+            "description": scrub(row["description"])[:120] or None, "amount": str(row["amount"])}
+
+
+def _payee_groups(review, history):
+    """The payments still needing a category, one entry per review group
+    (finance_logic.review_group_key): {group_key: what is sent about it}."""
     groups = {}
     for item in review:
-        if item["status"] != "needs_category" or not item.get("ai_may_see_payee"):
+        if item["status"] != "needs_category":
             continue
-        group_key = item["rule_keys"][0]
-        group = groups.setdefault(group_key, {"payee": item["payee"], "account": ai_safe_account(item.get("account")),
-                                              "type": item["message_type"], "payments": 0, "total": Decimal("0")})
-        group["payments"] += 1
+        is_cash = item["method"] == "cash"
+        group = groups.setdefault(item["group_key"], {
+            "payee": scrub(item.get("payee")) or None,
+            "type": item.get("message_type") or ("cash" if is_cash else None),
+            "is_person": bool(item.get("is_person")),
+            "account": ai_safe_account(item.get("account")),
+            "what_for": scrub(item.get("description"))[:200] if is_cash else None,
+            "payments": [],
+            "total": Decimal("0"),
+            "history": _past_choices(history.get(payee_key(item["payee"]), [])) if item.get("payee") else [],
+        })
+        if len(group["payments"]) < MAX_PAYMENTS_SHOWN:
+            spent_on = item.get("spent_on")
+            group["payments"].append({"amount": str(item["amount"]), "date": spent_on.isoformat() if spent_on else None})
         group["total"] += item["amount"]
+    return groups
 
+
+def build_request(review, note, categories, history=None, examples=None):
+    """(payload sent to the AI, id -> group key / item key). Payees are the
+    'needs_category' review groups; messages are the unrecognised ones.
+    history and examples come from finance_expenses.ai_context."""
     payees, ids = [], {}
+    groups = _payee_groups(review, history or {})
     for n, (group_key, group) in enumerate(list(groups.items())[:MAX_PAYEES_PER_CALL], start=1):
         ids[f"p{n}"] = group_key
-        payees.append({"id": f"p{n}", "payee": group["payee"], "account": group["account"], "type": group["type"],
-                       "payments": group["payments"], "total": str(group["total"])})
+        payees.append(dict(group, id=f"p{n}", total=str(group["total"])))
 
     messages = []
     unread = [i for i in review if i["status"] == "unrecognised" and i["key"].startswith("message-")]
@@ -120,6 +217,7 @@ def build_request(review, note, categories):
 
     payload = {
         "categories": [c["name"] for c in categories if c.get("is_active", True)],
+        "examples": [_example(row) for row in (examples or [])],
         "payees": payees,
         "messages": messages,
         "note": scrub((note or "").strip())[:MAX_NOTE_LENGTH] or None,
@@ -158,9 +256,10 @@ def _short_text(value, limit):
 
 
 def parse_reply(content, ids, categories):
-    """{'payees': {group_key: {category_id, kind, description}},
+    """{'payees': {group_key: {category_id, kind, description, why, confident}},
         'readings': {item_key: {amount_text, date_text, code, payee}}}.
-    A category not in the list becomes Other; anything unexpected is dropped."""
+    A category not in the list becomes Other (and not confident); anything
+    unexpected is dropped."""
     reply = _json_object(content)
     ids_by_name = {c["name"].lower(): c["id"] for c in categories if c.get("is_active", True)}
     fallback_id = ids_by_name.get(FALLBACK_CATEGORY.lower())
@@ -173,13 +272,16 @@ def parse_reply(content, ids, categories):
         if group_key is None:
             continue
         name = entry.get("category") if isinstance(entry.get("category"), str) else ""
-        category_id = ids_by_name.get(name.strip().lower(), fallback_id)
+        listed_id = ids_by_name.get(name.strip().lower())
+        category_id = listed_id or fallback_id
         if category_id is None:
             continue
         payees[group_key] = {
             "category_id": category_id,
             "kind": entry.get("kind") if entry.get("kind") in ("operating", "capital") else "operating",
             "description": _short_text(entry.get("description"), 120),
+            "why": _short_text(entry.get("why"), 160),
+            "confident": entry.get("confident") is True and listed_id is not None,
         }
 
     readings = {}
@@ -263,7 +365,7 @@ def verify_reading(source_message, reading, today):
     return {
         "status": "expense", "message_type": "ai_read", "reference": code.upper(), "spent_on": spent_on,
         "amount": amount, "fee": None, "payee": payee, "label": payee or "Read by AI", "account": None,
-        "bank_txn": None, "is_person": False, "ai_may_see_payee": False,
+        "bank_txn": None, "is_person": False,
         "method": "mpesa" if re.fullmatch(r"[A-Z0-9]{10}", code.upper()) else None,
         "rule_keys": [], "source_message": source_message, "warnings": [], "ai_read": True,
     }, None
@@ -284,26 +386,83 @@ def apply_readings(review, choices, today):
             problems[item["key"]] = why
             updated.append(item)
             continue
-        updated.append(dict(draft, key=item["key"], status="needs_category", suggestion=None, description=None))
+        updated.append(dict(draft, key=item["key"], group_key=item["key"], status="needs_category",
+                            suggestion=None, description=None))
     return updated, problems
 
 
 # ---- The call ----
 
-def suggest(review, note, categories, today):
-    """One DeepSeek call for the whole paste. Returns
-    {'payees': ..., 'readings': {key: {..., 'amount', 'spent_on', ...}}};
-    readings that don't check out against their message are left out.
-    Raises deepseek.DeepSeekError or BadReply."""
-    payload, ids = build_request(review, note, categories)
-    if not has_work(payload):
-        return {"payees": {}, "readings": {}}
+class Unavailable(Exception):
+    """Neither Claude nor DeepSeek gave a usable answer. The text is for the
+    page: it says what happened and that the review still works by hand."""
+
+
+# What the page says about each kind of failure (db/claude.py and
+# db/deepseek.py name the kinds).
+_FAILURE_TEXT = {
+    "not_configured": "no key is set",
+    "auth": "the key or the account's credit needs checking",
+    "rate_limited": "it is busy",
+    "timeout": "it took too long",
+    "network": "it couldn't be reached",
+    "upstream": "it had an error",
+    "refused": "it declined",
+    "bad_response": "its reply was garbled",
+}
+
+
+def _ask_claude(payload):
+    return claude.ask_json(PROMPT, json.dumps(payload, ensure_ascii=False),
+                           reply_schema(payload["categories"]))
+
+
+def _ask_deepseek(payload):
     reply = deepseek.chat(
         [{"role": "system", "content": PROMPT},
          {"role": "user", "content": json.dumps(payload, ensure_ascii=False)}],
-        timeout_seconds=40, max_tokens=2500, json_output=True,
+        timeout_seconds=40, max_tokens=4000, json_output=True,
     )
-    parsed = parse_reply(reply.get("content"), ids, categories)
+    return reply.get("content")
+
+
+def _ask(payload, ids, categories):
+    """Claude first, DeepSeek when Claude fails. Returns (parsed reply, who
+    answered, why Claude didn't or None). Raises Unavailable."""
+    claude_failure = "no key is set"
+    if claude.is_configured():
+        try:
+            return parse_reply(_ask_claude(payload), ids, categories), "Claude", None
+        except claude.ClaudeError as failure:
+            claude_failure = _FAILURE_TEXT.get(failure.kind, "it had an error")
+            log.warning("Finance AI: Claude failed (%s), asking DeepSeek", failure.kind)
+        except BadReply:
+            claude_failure = _FAILURE_TEXT["bad_response"]
+            log.warning("Finance AI: Claude's reply wasn't the JSON asked for, asking DeepSeek")
+    if not deepseek.is_configured():
+        raise Unavailable(f"AI suggestions aren't available: Claude failed ({claude_failure}) and no DeepSeek key is set.")
+    try:
+        return parse_reply(_ask_deepseek(payload), ids, categories), "DeepSeek", claude_failure
+    except deepseek.DeepSeekError as failure:
+        log.warning("Finance AI: DeepSeek failed too (%s)", failure.kind)
+        deepseek_failure = _FAILURE_TEXT.get(failure.kind, "it had an error")
+    except BadReply:
+        log.warning("Finance AI: DeepSeek's reply wasn't the JSON asked for")
+        deepseek_failure = _FAILURE_TEXT["bad_response"]
+    raise Unavailable(f"AI suggestions aren't available this time: Claude failed ({claude_failure}), "
+                      f"then DeepSeek failed ({deepseek_failure}).")
+
+
+def suggest(review, note, categories, today, history=None, examples=None):
+    """One question for the whole paste (to Claude, or DeepSeek if Claude
+    fails). Returns {'payees': ..., 'readings': {key: {..., 'amount',
+    'spent_on', ...}}, 'source': 'Claude' or 'DeepSeek', 'claude_failure':
+    why Claude didn't answer, or None}; readings that don't check out
+    against their message are left out. Raises Unavailable."""
+    payload, ids = build_request(review, note, categories, history, examples)
+    if not has_work(payload):
+        return {"payees": {}, "readings": {}, "source": None, "claude_failure": None}
+    parsed, source, claude_failure = _ask(payload, ids, categories)
     sources = {item["key"]: item["source_message"] for item in review}
     readings = {}
     for key, reading in parsed["readings"].items():
@@ -311,5 +470,5 @@ def suggest(review, note, categories, today):
         if draft:
             readings[key] = dict(reading, amount=draft["amount"], spent_on=draft["spent_on"],
                                  reference=draft["reference"], payee=draft["payee"])
-    return {"payees": parsed["payees"], "readings": readings}
+    return {"payees": parsed["payees"], "readings": readings, "source": source, "claude_failure": claude_failure}
 

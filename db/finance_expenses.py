@@ -163,10 +163,13 @@ def get_expense(expense_id):
     return _expense_dict(row) if row else None
 
 
-# What an edit may change. Amount, date and code never change: they were read
-# from the message. A wrong one is voided and entered again. The payee can be
+# What an edit may change. Amount and code never change: they were read from
+# the message, and a wrong one is voided and entered again. The payee can be
 # written or corrected because many messages carry no name (bank transfers).
-EDITABLE_FIELDS = ("payee", "category_id", "kind", "segment", "description")
+# The day it counts on can be moved (the owner asked, 2026-11-28: a payment
+# made in one month for another's work); the message keeps the real date and
+# the audit log the old one.
+EDITABLE_FIELDS = ("payee", "category_id", "kind", "segment", "description", "spent_on")
 
 
 def update_expense(expense_id, changes, user_id):
@@ -266,3 +269,51 @@ def recent_monthly_expenses(before_month, months=3):
             return cur.fetchall()
     except errors.UndefinedTable:
         raise FinanceNotSetUp()
+
+
+# The payee as a supplier rule key (db/finance_messages.py, payee_key), in SQL:
+# upper case, single spaces, no trailing dots.
+_PAYEE_KEY_SQL = "upper(btrim(rtrim(regexp_replace(btrim(e.payee), '\\s+', ' ', 'g'), '.')))"
+
+
+def ai_context(payee_keys, example_count=150):
+    """What the AI suggestions learn from, over one connection: the owner's
+    own past choices.
+      history   {payee_key: [{category, kind, payments, total, descriptions}]}
+                how each payee in this paste was categorised before, the
+                category used most first;
+      examples  the latest live expenses (payee, category, kind, description,
+                amount), newest first, so the AI follows the owner's habits.
+    Voided expenses are left out of both."""
+    history, examples = {}, []
+    with db_cursor() as (conn, cur):
+        wanted = [k for k in payee_keys if k]
+        if wanted:
+            cur.execute(
+                f"""
+                SELECT {_PAYEE_KEY_SQL}, c.name, e.kind, count(*), sum(e.amount),
+                       (array_agg(e.description ORDER BY e.spent_on DESC)
+                            FILTER (WHERE e.description IS NOT NULL))[1:3]
+                FROM expenses e JOIN expense_categories c ON c.id = e.category_id
+                WHERE e.voided_at IS NULL AND {_PAYEE_KEY_SQL} = ANY(%s)
+                GROUP BY 1, 2, 3
+                ORDER BY 1, 4 DESC
+                """,
+                (wanted,),
+            )
+            for key, category, kind, payments, total, descriptions in cur.fetchall():
+                history.setdefault(key, []).append({"category": category, "kind": kind, "payments": payments,
+                                                    "total": total, "descriptions": descriptions or []})
+        cur.execute(
+            """
+            SELECT e.payee, c.name, e.kind, e.description, e.amount
+            FROM expenses e JOIN expense_categories c ON c.id = e.category_id
+            WHERE e.voided_at IS NULL
+            ORDER BY e.spent_on DESC, e.id DESC
+            LIMIT %s
+            """,
+            (example_count,),
+        )
+        examples = [{"payee": r[0], "category": r[1], "kind": r[2], "description": r[3], "amount": r[4]}
+                    for r in cur.fetchall()]
+    return history, examples

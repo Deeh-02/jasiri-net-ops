@@ -2224,21 +2224,45 @@ account at the same billing company). A rule is written only when the user
 ticks Remember or corrects a suggested category; a rule pointing at a
 retired category is ignored.
 
-**DeepSeek (`db/finance_ai.py`).** Suggestions come from their own call
-after the review has shown, so a slow or failed call never holds the review
-up; the page fills ✨ only where the user hasn't chosen. A message the code
-couldn't read is accepted only through `verify_reading`: DeepSeek must quote
-the amount, date and code; each quote must be in the message (the amount as
-a whole number, not part of a longer one) and the code parses the date. The
-browser sends the quotes back on save and the server checks them again, so a
-forged reading fails the same way. Off unless `FINANCE_AI_ENABLED` is true.
-`deepseek.chat(json_output=True)` asks DeepSeek for a JSON object reply.
+**AI suggestions (`db/finance_ai.py`): Claude, then DeepSeek.** Suggestions
+come from their own call after the review has shown, so a slow or failed call
+never holds the review up; the page fills ✨ only where the user hasn't
+chosen. Claude Sonnet 5.5 at high effort answers first (`db/claude.py`, the
+reply held to a JSON schema whose category list is the active categories);
+when Claude fails, refuses or replies with something unusable, DeepSeek is
+asked the same question (`deepseek.chat(json_output=True)`), and the page says
+which one answered and why Claude didn't. Network Health keeps its own Claude
+client: its folder may not import `db/claude.py`. A message the code couldn't
+read is accepted only through `verify_reading`: the AI must quote the amount,
+date and code; each quote must be in the message (the amount as a whole
+number, not part of a longer one) and the code parses the date. The browser
+sends the quotes back on save and the server checks them again, so a forged
+reading fails the same way. Off unless `FINANCE_AI_ENABLED` is true and a key
+for Claude or DeepSeek is set.
 
-**Privacy.** Each read item carries
-`ai_may_see_payee`: true only for paybill, till and payee-side receipts
-(business names). Send Money (a person) and bank transfers (a masked account
-number) are never sent. Phone numbers and balances stay in
-`source_message`, which never leaves the server for the AI.
+**Learning from what the owner confirms, without rules.** Each question
+carries the owner's past choices (`finance_expenses.ai_context`): how every
+named payee in the paste was categorised before (most used first, with a few
+descriptions) and the latest 150 expenses as examples. A corrected category,
+once saved, shapes the next suggestion. That is what handles people paid for
+many kinds of work (2026-11-28: a supplier rule had filed one such person
+under Power & solar for good): each payment to a person is its own review
+group (`finance_logic.review_group_key`, sent to the page as `group_key`),
+Remember starts off for people, and the AI marks a suggestion "best guess"
+(`confident: false`) when the history is spread and the note says nothing.
+
+**Privacy.** Phone numbers and balances are scrubbed from everything sent
+(`scrub`); an account goes only when it looks like a code, not a phone
+number or a name. Since 2026-11-28, by the owner's choice, people's names
+(Send Money, and their past payments) go to both Claude and DeepSeek; before
+that only business names did.
+
+**The day an expense counts on** is the day the money left, read from the
+message (cash lines: the cash date, which starts in the month on screen).
+The review's save bar names the month(s) and flags one that isn't on screen.
+The edit box may move the day (audited; the message keeps the real date) for
+a payment that belongs to another month's books; the amount and code still
+never change.
 
 **Who was paid.** `payee` is only ever a name the message gave, or what the
 user typed; never a made-up label. A message with no name (bank transfers
