@@ -210,7 +210,7 @@ function renderRows() {
             <td class="muted">${esc(dayLabel(r.spent_on))}</td>
             <td>${esc(r.payee || r.description || "—")}${r.payee && r.description ? `<div class="cell-sub">${esc(r.description)}</div>` : ""}
                 ${r.voided_at ? `<div class="cell-sub">Voided: ${esc(r.void_reason)}</div>` : ""}</td>
-            <td>${esc(r.category)}${r.ai_suggested ? ` <span class="fin-exp-ai-tag" title="Category suggested by DeepSeek, or the message was read by it">${SPARKLE}</span>` : ""}</td>
+            <td>${esc(r.category)}${r.ai_suggested ? ` <span class="fin-exp-ai-tag" title="Category suggested by AI, or the message was read by it">${SPARKLE}</span>` : ""}</td>
             <td class="muted">${esc(KIND_LABEL[r.kind] || r.kind)}</td>
             <td class="muted">${esc(METHOD_LABEL[r.method] || r.method || "—")}</td>
             <td class="muted fin-exp-code">${esc(r.reference || "—")}</td>
@@ -348,7 +348,7 @@ async function readPaste() {
     const data = await res.json();
     categories = data.categories;
     review = { text, note: document.getElementById("fin-exp-note").value, items: data.items, choices: {},
-               readings: {}, ai: null };
+               readings: {}, ai: null, expanded: new Set() };
     for (const item of data.items) {
         if (item.status === "ready") {
             review.choices[item.key] = { category_id: item.suggestion.category_id, kind: item.suggestion.kind,
@@ -392,23 +392,21 @@ async function requestSuggestions() {
         renderReview();
         return;
     }
-    // One suggestion per review group (a business's payments share one).
-    const suggestedGroups = new Set();
-    let count = 0;
     for (const item of asked.items) {
         const suggestion = item.status === "needs_category" ? data.payees[item.group_key] : null;
         const choice = asked.choices[item.key];
-        if (suggestion && choice && applySuggestion(choice, suggestion)) suggestedGroups.add(item.group_key);
+        if (suggestion && choice) applySuggestion(choice, suggestion);
     }
     for (const [key, reading] of Object.entries(data.readings || {})) {
         asked.readings[key] = reading;
-        asked.choices[key] = { category_id: null, kind: "operating", payee: reading.payee || "", remember: false, skip: false,
+        asked.choices[key] = { category_id: reading.category_id || null, kind: reading.kind || "operating",
+                               payee: reading.payee || "", remember: false, skip: false,
+                               ai_suggested: !!reading.category_id,
+                               aiMark: reading.category_id ? { category_id: reading.category_id, kind: reading.kind, confident: true } : null,
                                ai_reading: { amount_text: reading.amount_text, date_text: reading.date_text,
                                              code: reading.code, payee: reading.payee } };
-        count++;
     }
-    count += suggestedGroups.size;
-    asked.ai = { state: "done", count, source: data.source, claudeFailure: data.claude_failure };
+    asked.ai = { state: "done", source: data.source, claudeFailure: data.claude_failure };
     renderReview();
 }
 
@@ -416,7 +414,7 @@ async function requestSuggestions() {
 // overwritten; with `again` (the user typed what the payment was for), one
 // the AI filled earlier is, and the user's own words are kept.
 function applySuggestion(choice, suggestion, { again = false } = {}) {
-    if (choice.category_id && !(again && choice.ai_suggested)) return false;
+    if (choice.category_id && !(again && choice.ai_suggested)) return;
     Object.assign(choice, { category_id: suggestion.category_id, kind: suggestion.kind, ai_suggested: true,
                             aiMark: { category_id: suggestion.category_id, kind: suggestion.kind,
                                       why: suggestion.why, confident: suggestion.confident } });
@@ -424,7 +422,6 @@ function applySuggestion(choice, suggestion, { again = false } = {}) {
     // Who a nameless bank transfer went to, from what the user called that
     // number before (worked out by the server from saved expenses).
     if (suggestion.known_payee && !choice.payee) choice.payee = suggestion.known_payee;
-    return true;
 }
 
 // What the user typed on each card, by group key, sent with every question.
@@ -441,7 +438,7 @@ function typedWhatFor() {
 async function askAgain(groupKey) {
     if (!aiEnabled) return;
     const asked = review;
-    asked.ai = { state: "asking", one: true };
+    asked.ai = { state: "asking" };
     renderReview();
     const res = await fetch("/finance/expenses/suggest", {
         method: "POST", headers: authHeaders({ "Content-Type": "application/json" }),
@@ -455,23 +452,23 @@ async function askAgain(groupKey) {
         return;
     }
     const suggestion = data.payees[groupKey];
-    let changed = false;
     for (const item of asked.items.filter(i => i.status === "needs_category" && i.group_key === groupKey)) {
-        if (suggestion && applySuggestion(asked.choices[item.key], suggestion, { again: true })) changed = true;
+        if (suggestion) applySuggestion(asked.choices[item.key], suggestion, { again: true });
     }
-    asked.ai = { state: "done", count: changed ? 1 : 0, source: data.source, claudeFailure: data.claude_failure };
+    asked.ai = { state: "done", source: data.source, claudeFailure: data.claude_failure };
     renderReview();
 }
 
+// Said only when there's something to say: while asking, when the AI
+// couldn't help, or when DeepSeek answered instead of Claude (Claude's key
+// or credit may need a look). A normal answer just fills the categories.
 function aiStatusHtml() {
     const ai = review.ai;
     if (!ai) return "";
-    if (ai.state === "asking") return `<p class="fin-exp-ai-status" role="status">${SPARKLE} ${ai.one ? "Asking Claude again about that payment…" : "Asking Claude for suggestions, from what you chose before…"}</p>`;
-    if (ai.state === "error") return `<p class="fin-exp-ai-status">${esc(ai.text)} Pick categories yourself; nothing else changes.</p>`;
-    // When DeepSeek stood in, say why: Claude's key or credit may need a look.
-    const from = ai.source === "DeepSeek" ? ` by DeepSeek (Claude couldn't answer: ${esc(ai.claudeFailure)})` : " by Claude";
-    if (!ai.count) return `<p class="fin-exp-ai-status">${SPARKLE} No suggestions this time.</p>`;
-    return `<p class="fin-exp-ai-status">${SPARKLE} ${ai.count} suggestion${ai.count === 1 ? "" : "s"} added${from}, marked ${SPARKLE}. Check each before saving; "best guess" ones most of all.</p>`;
+    if (ai.state === "asking") return `<p class="fin-exp-ai-status" role="status">${SPARKLE} Suggesting categories…</p>`;
+    if (ai.state === "error") return `<p class="fin-exp-ai-status">${esc(ai.text)} Pick categories yourself.</p>`;
+    if (ai.source === "DeepSeek") return `<p class="fin-exp-ai-status">${SPARKLE} Suggested by DeepSeek: Claude couldn't answer (${esc(ai.claudeFailure)}).</p>`;
+    return "";
 }
 
 // What a review item is worth: its own amount, or the AI's checked reading.
@@ -492,118 +489,101 @@ function needsGroups() {
     return [...groups.entries()];
 }
 
-function itemLine(item) {
-    const fee = item.fee ? ` <span class="muted">+ fee ${money(item.fee)}</span>` : "";
-    const when = item.spent_on ? dayLabel(item.spent_on) : "cash";
-    const warn = (item.warnings || []).map(w => `<div class="fin-exp-warn">${esc(w)}</div>`).join("");
-    return `<span class="muted">${esc(when)}</span> · <strong>${money(item.amount)}</strong>${fee}` +
-           (item.reference ? ` · <span class="fin-exp-code">${esc(item.reference)}</span>` : "") + warn;
-}
-
 // What to call a payment on screen: the name the message gave, else the
 // message's own label (a masked bank account), else the cash description.
 function payeeName(item) {
     return item.payee || item.label || item.description || "Cash";
 }
 
+// The review table's rows, rebuilt on every render; a row's index is how its
+// inputs find it (data-row). New payees first, then messages the AI read,
+// then the ones a saved rule already filled.
+let reviewRows = [];
+
+function buildRows() {
+    const rows = needsGroups().map(([groupKey, items]) => ({ id: groupKey, items, needsCategory: true }));
+    for (const item of review.items) {
+        if (item.status === "unrecognised" && review.readings[item.key]) rows.push({ id: item.key, items: [item], aiRead: true });
+    }
+    for (const item of review.items.filter(i => i.status === "ready")) rows.push({ id: item.key, items: [item] });
+    return rows;
+}
+
+function kindOptions(kind) {
+    return `<option value="operating" ${kind === "operating" ? "selected" : ""}>Operating</option>
+            <option value="capital" ${kind === "capital" ? "selected" : ""}>Capital</option>`;
+}
+
+// One payment as a line: day, amount, code, fee.
+function paymentLine(item) {
+    const reading = review.readings[item.key];
+    const code = item.reference || reading?.reference;
+    return `${esc(dayLabel(countsOn(item)))} · ${money(amountOf(item))}` +
+           (code ? ` · <span class="fin-exp-code">${esc(code)}</span>` : "") +
+           (item.fee ? ` <span class="muted">+ fee ${money(item.fee)}</span>` : "");
+}
+
+function reviewRowHtml(row, index) {
+    const first = row.items[0];
+    const choice = review.choices[first.key];
+    const total = row.items.reduce((sum, i) => sum + amountOf(i), 0);
+    const warnings = row.items.flatMap(i => i.warnings || []);
+    const isGuess = choice.ai_suggested && choice.aiMark && !choice.aiMark.confident;
+    const sparkle = choice.ai_suggested ? `<span class="fin-exp-rv-sparkle" title="${esc(choice.aiMark?.why ? "Suggested: " + choice.aiMark.why : "Suggested by AI")}">${SPARKLE}</span>` : "";
+    const open = review.expanded.has(row.id);
+    return `
+        <tr data-row="${index}" class="${choice.skip ? "is-skipped" : ""}">
+            <td class="fin-exp-rv-date ${warnings.length ? "is-warn" : ""}" ${warnings.length ? `title="${esc(warnings.join(" "))}"` : ""}>${esc(shortDay(countsOn(first), { day: "numeric", month: "short" }))}</td>
+            <td><input type="text" class="fin-exp-rv-input" data-field="payee" maxlength="120" value="${esc(choice.payee)}"
+                placeholder="${esc(first.method === "cash" ? "Cash" : payeeName(first))}" aria-label="Who was paid"></td>
+            <td><input type="text" class="fin-exp-rv-input" data-field="description" maxlength="300" value="${esc(choice.description || "")}"
+                placeholder="${esc(first.method === "cash" ? first.description : "What was it for?")}" aria-label="What was it for"></td>
+            <td class="num">${row.aiRead ? `<span class="fin-exp-rv-sparkle" title="Read by AI: check it against the message (⋯)">${SPARKLE}</span>` : ""}${money(total)}${row.items.length > 1 ? `<div class="cell-sub">${row.items.length} payments</div>` : ""}</td>
+            <td><div class="fin-exp-rv-category ${isGuess ? "is-guess" : ""} ${choice.category_id ? "" : "is-missing"}">${sparkle}
+                <select data-field="category_id" aria-label="Category">${categoryOptions(choice.category_id, { placeholder: !choice.category_id })}</select></div>
+                ${choice.kind === "capital" ? `<div class="cell-sub">Capital</div>` : ""}</td>
+            <td><button type="button" class="fin-exp-rv-more" data-more aria-expanded="${open}" aria-label="More">⋯</button></td>
+        </tr>
+        ${open ? `<tr data-row="${index}" class="fin-exp-rv-detail"><td colspan="6">${reviewDetailHtml(row, choice)}</td></tr>` : ""}`;
+}
+
+// Behind ⋯: why the AI chose, the payments themselves, and the settings
+// most rows never need.
+function reviewDetailHtml(row, choice) {
+    const first = row.items[0];
+    const parts = [];
+    if (choice.aiMark?.why) parts.push(`<p>${SPARKLE} ${choice.aiMark.confident ? "" : "Best guess. "}${esc(choice.aiMark.why)}</p>`);
+    parts.push(`<p class="muted">${row.items.map(paymentLine).join("<br>")}</p>`);
+    for (const warning of row.items.flatMap(i => i.warnings || [])) parts.push(`<p class="fin-exp-warn">${esc(warning)}</p>`);
+    if (row.aiRead) parts.push(`<p>Read by AI from this message. Check the amount, date and code:</p><pre class="fin-exp-ai-source">${esc(first.source_message)}</pre>`);
+    parts.push(`<div class="fin-exp-rv-settings">
+        <label>Type <select class="control" data-field="kind">${kindOptions(choice.kind)}</select></label>
+        ${first.rule_keys?.length ? `<label class="checkbox-row"><input type="checkbox" data-field="remember" ${choice.remember ? "checked" : ""}> Remember this payee's category</label>` : ""}
+        <label class="checkbox-row"><input type="checkbox" data-field="skip" ${choice.skip ? "checked" : ""}> Skip (not a business expense, or money moved to your own account)</label>
+    </div>`);
+    return parts.join("");
+}
+
 function renderReview() {
     const items = review.items;
-    const groups = needsGroups();
-    const ready = items.filter(i => i.status === "ready");
+    reviewRows = buildRows();
     const duplicates = items.filter(i => i.status === "duplicate");
-    const aiRead = items.filter(i => i.status === "unrecognised" && review.readings[i.key]);
     const notSaved = items.filter(i => NOT_SAVED_LABEL[i.status] && !review.readings[i.key]);
     const parts = [aiStatusHtml()];
 
-    if (aiRead.length) {
-        parts.push(`<h3 class="fin-exp-sub">${SPARKLE} Read by AI <span class="muted">· ${aiRead.length} · check the amount, date and code against the message</span></h3>`);
-        parts.push(aiRead.map(i => {
-            const r = review.readings[i.key];
-            const choice = review.choices[i.key];
-            return `
-            <div class="fin-exp-group fin-exp-ai-read ${choice.skip ? "is-skipped" : ""}" data-key="${esc(i.key)}">
-                <div class="fin-exp-group-head">
-                    <strong>${money(r.amount)}</strong> · ${esc(dayLabel(r.spent_on))} · <span class="fin-exp-code">${esc(r.reference)}</span>
-                </div>
-                <pre class="fin-exp-ai-source">${esc(i.source_message)}</pre>
-                <div class="fin-exp-group-controls">
-                    <input type="text" class="control fin-exp-payee-input" data-field="payee" maxlength="120" value="${esc(choice.payee)}"
-                        placeholder="Who was paid (optional)" aria-label="Who was paid">
-                    <select class="control" data-field="category_id" aria-label="Category">${categoryOptions(choice.category_id, { placeholder: true })}</select>
-                    <select class="control" data-field="kind" aria-label="Type">
-                        <option value="operating" ${choice.kind === "operating" ? "selected" : ""}>Operating</option>
-                        <option value="capital" ${choice.kind === "capital" ? "selected" : ""}>Capital</option>
-                    </select>
-                    <label class="checkbox-row"><input type="checkbox" data-field="skip" ${choice.skip ? "checked" : ""}> Skip (wrong, or not an expense)</label>
-                </div>
-            </div>`;
-        }).join(""));
-    }
-
-    if (groups.length) {
-        parts.push(`<h3 class="fin-exp-sub">Needs a category <span class="muted">· ${groups.length} to choose</span></h3>`);
-        parts.push(groups.map(([groupKey, members], index) => {
-            const first = members[0];
-            const choice = review.choices[first.key];
-            const total = members.reduce((sum, m) => sum + amountOf(m), 0);
-            const hint = first.is_person ? `<span class="fin-exp-tag">Person</span>` : (first.method === "bank" ? `<span class="fin-exp-tag">Bank, no name</span>` : "");
-            return `
-            <div class="fin-exp-group ${choice.skip ? "is-skipped" : ""}" data-group="${index}">
-                <div class="fin-exp-group-head">
-                    <strong>${esc(payeeName(first))}</strong> ${hint}
-                    ${choice.aiMark ? `<span class="fin-exp-ai-tag ${choice.aiMark.confident ? "" : "is-guess"}" data-ai-tag title="Suggested by AI: check it" ${choice.ai_suggested ? "" : "hidden"}>${SPARKLE} ${choice.aiMark.confident ? "suggested" : "best guess"}</span>` : ""}
-                    <span class="muted">· ${members.length} payment${members.length === 1 ? "" : "s"} · ${money(total)}</span>
-                    ${first.account ? `<div class="cell-sub">Account ${esc(first.account)}</div>` : ""}
-                    ${choice.aiMark?.why ? `<div class="cell-sub">Why: ${esc(choice.aiMark.why)}</div>` : ""}
-                </div>
-                <ul class="fin-exp-group-rows">${members.map(m => `<li>${itemLine(m)}</li>`).join("")}</ul>
-                <div class="fin-exp-group-controls">
-                    <input type="text" class="control fin-exp-payee-input" data-group-field="payee" maxlength="120" value="${esc(choice.payee)}"
-                        placeholder="${first.payee ? "Who was paid" : "Who was paid (optional)"}" aria-label="Who was paid">
-                    <input type="text" class="control fin-exp-what-for" data-group-field="description" maxlength="300"
-                        value="${esc(choice.description || "")}" placeholder="What was it for? e.g. 5 Nokia routers" aria-label="What was it for">
-                    <select class="control" data-group-field="category_id" aria-label="Category for ${esc(payeeName(first))}">${categoryOptions(choice.category_id, { placeholder: true })}</select>
-                    <select class="control" data-group-field="kind" aria-label="Type">
-                        <option value="operating" ${choice.kind === "operating" ? "selected" : ""}>Operating</option>
-                        <option value="capital" ${choice.kind === "capital" ? "selected" : ""}>Capital</option>
-                    </select>
-                    ${first.rule_keys?.length ? `<label class="checkbox-row"><input type="checkbox" data-group-field="remember" ${choice.remember ? "checked" : ""}> Remember for next time</label>` : ""}
-                    <label class="checkbox-row"><input type="checkbox" data-group-field="skip" ${choice.skip ? "checked" : ""}> Skip (not a business expense)</label>
-                </div>
-            </div>`;
-        }).join(""));
-        parts.push(`<p class="fin-exp-hint">Money moved to your own M-Pesa or bank account isn't spending: skip it, or it will be counted twice.</p>`);
-    }
-
-    if (ready.length) {
-        const readyTotal = ready.reduce((sum, i) => sum + Number(i.amount), 0);
+    if (reviewRows.length) {
         parts.push(`
-            <details class="fin-exp-ready" ${groups.length ? "" : "open"}>
-                <summary><span class="fin-exp-sub-inline">Ready</span> <span class="muted">· ${ready.length} · ${money(readyTotal)} · category filled in from what you chose before; change it if wrong</span></summary>
-                <div class="table-scroll table-compact"><table class="table-dense">
-                    <thead><tr><th>Paid to</th><th>Payment</th><th>Category</th><th>Type</th><th>Skip</th></tr></thead>
-                    <tbody>${ready.map(i => {
-                        const choice = review.choices[i.key];
-                        return `<tr data-key="${esc(i.key)}" class="${choice.skip ? "is-skipped" : ""}">
-                            <td><input type="text" class="control fin-exp-payee-input" data-field="payee" maxlength="120" value="${esc(choice.payee)}"
-                                placeholder="${esc(payeeName(i))}" aria-label="Who was paid"></td>
-                            <td>${itemLine(i)}</td>
-                            <td><select class="control" data-field="category_id">${categoryOptions(choice.category_id)}</select></td>
-                            <td><select class="control" data-field="kind">
-                                <option value="operating" ${choice.kind === "operating" ? "selected" : ""}>Operating</option>
-                                <option value="capital" ${choice.kind === "capital" ? "selected" : ""}>Capital</option></select></td>
-                            <td><input type="checkbox" data-field="skip" ${choice.skip ? "checked" : ""} aria-label="Skip"></td>
-                        </tr>`;
-                    }).join("")}</tbody>
-                </table></div>
-            </details>`);
+            <div class="table-scroll"><table class="fin-exp-rv-table">
+                <thead><tr><th>Date</th><th>Paid to</th><th>What for</th><th class="num">Amount</th><th>Category</th><th></th></tr></thead>
+                <tbody>${reviewRows.map(reviewRowHtml).join("")}</tbody>
+            </table></div>`);
     }
 
     if (duplicates.length) {
         parts.push(`
             <details class="fin-exp-ready">
                 <summary><span class="fin-exp-sub-inline">Already saved</span> <span class="muted">· ${duplicates.length} skipped</span></summary>
-                <ul class="fin-exp-group-rows">${duplicates.map(i => `<li>${esc(payeeName(i))} · ${itemLine(i)}</li>`).join("")}</ul>
+                <ul class="fin-exp-group-rows">${duplicates.map(i => `<li>${esc(payeeName(i))} · ${paymentLine(i)}</li>`).join("")}</ul>
             </details>`);
     }
 
@@ -662,19 +642,14 @@ function renderSaveSummary() {
 }
 
 function onReviewChange(e) {
-    const field = e.target.dataset.groupField || e.target.dataset.field;
-    if (!field) return;
+    const field = e.target.dataset.field;
+    const holder = e.target.closest("[data-row]");
+    if (!field || !holder) return;
+    const row = reviewRows[Number(holder.dataset.row)];
     const value = e.target.type === "checkbox" ? e.target.checked
         : field === "category_id" ? (Number(e.target.value) || null) : e.target.value;
-    let keys;
-    if (e.target.dataset.groupField) {
-        const index = Number(e.target.closest("[data-group]").dataset.group);
-        keys = needsGroups()[index][1].map(i => i.key);
-    } else {
-        keys = [e.target.closest("[data-key]").dataset.key];
-    }
-    for (const key of keys) {
-        const choice = review.choices[key];
+    for (const item of row.items) {
+        const choice = review.choices[item.key];
         choice[field] = value;
         if (field === "description") choice.whatForTyped = value;
         // Correcting a category that came from a saved rule updates that rule.
@@ -686,15 +661,21 @@ function onReviewChange(e) {
             choice.ai_suggested = choice.category_id === choice.aiMark.category_id && choice.kind === choice.aiMark.kind;
         }
     }
-    const holder = e.target.closest("[data-group], [data-key]");
-    if (field === "skip") holder.classList.toggle("is-skipped", value);
-    const tag = holder.querySelector("[data-ai-tag]");
-    if (tag) tag.hidden = !review.choices[keys[0]].ai_suggested;
-    renderSaveSummary();
+    // Text boxes keep focus as the user types on; anything that changes how
+    // the row looks redraws it.
+    if (["category_id", "kind", "skip"].includes(field)) renderReview();
+    else renderSaveSummary();
     // Saying what a payment was for is the best clue there is: ask again.
-    if (field === "description" && e.target.dataset.groupField && String(value).trim()) {
-        askAgain(review.items.find(i => i.key === keys[0]).group_key);
-    }
+    if (field === "description" && row.needsCategory && String(value).trim()) askAgain(row.id);
+}
+
+function toggleRowDetail(e) {
+    const button = e.target.closest("[data-more]");
+    if (!button) return;
+    const row = reviewRows[Number(button.closest("[data-row]").dataset.row)];
+    if (review.expanded.has(row.id)) review.expanded.delete(row.id);
+    else review.expanded.add(row.id);
+    renderReview();
 }
 
 async function saveReview() {
@@ -753,6 +734,7 @@ export function initFinanceExpenses() {
     });
     document.getElementById("fin-exp-save-btn").addEventListener("click", saveReview);
     document.getElementById("fin-exp-review-body").addEventListener("change", onReviewChange);
+    document.getElementById("fin-exp-review-body").addEventListener("click", toggleRowDetail);
 
     document.getElementById("fin-exp-month").addEventListener("change", (e) => {
         if (e.target.value) navigate(`finance-expenses/${e.target.value}`, { replace: true });

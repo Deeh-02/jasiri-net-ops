@@ -117,13 +117,15 @@ PAID OUT, copy from the message exactly as written: "amount_text" (the amount pa
 without the currency word), "date_text" (the date), "code" (the transaction code or \
 reference), and "payee" (the business name, or null). Copy characters exactly; never \
 work anything out. If it is not money paid out, or any of those is missing, give null \
-for those fields.
+for those fields. Also give "category" and "kind" for it, chosen as for payees (null if \
+it is not money paid out).
 - "note": what the owner says about this batch. It outranks the history.
 
 Reply shape:
 {"payees": [{"id": "p1", "category": "...", "kind": "operating", "description": null, \
 "why": "...", "confident": true}],
- "messages": [{"id": "m1", "amount_text": "1,500.00", "date_text": "5/11/26", "code": "...", "payee": "..."}]}"""
+ "messages": [{"id": "m1", "amount_text": "1,500.00", "date_text": "5/11/26", "code": "...", "payee": "...", \
+"category": "...", "kind": "operating"}]}"""
 
 
 def reply_schema(category_names):
@@ -147,8 +149,10 @@ def reply_schema(category_names):
     message = {
         "type": "object",
         "properties": {"id": {"type": "string"}, "amount_text": text_or_null, "date_text": text_or_null,
-                       "code": text_or_null, "payee": text_or_null},
-        "required": ["id", "amount_text", "date_text", "code", "payee"],
+                       "code": text_or_null, "payee": text_or_null,
+                       "category": {"anyOf": [{"type": "string", "enum": list(category_names)}, {"type": "null"}]},
+                       "kind": {"anyOf": [{"type": "string", "enum": ["operating", "capital"]}, {"type": "null"}]}},
+        "required": ["id", "amount_text", "date_text", "code", "payee", "category", "kind"],
         "additionalProperties": False,
     }
     return {
@@ -303,7 +307,7 @@ def _short_text(value, limit):
 
 def parse_reply(content, ids, categories):
     """{'payees': {group_key: {category_id, kind, description, why, confident}},
-        'readings': {item_key: {amount_text, date_text, code, payee}}}.
+        'readings': {item_key: {amount_text, date_text, code, payee, category_id, kind}}}.
     A category not in the list becomes Other (and not confident); anything
     unexpected is dropped."""
     reply = _json_object(content)
@@ -339,6 +343,10 @@ def parse_reply(content, ids, categories):
             continue
         reading = {k: _short_text(entry.get(k), 120) for k in ("amount_text", "date_text", "code", "payee")}
         if reading["amount_text"] and reading["date_text"] and reading["code"]:
+            # Only a listed category is offered; none at all leaves it to the user.
+            name = entry.get("category") if isinstance(entry.get("category"), str) else ""
+            reading["category_id"] = ids_by_name.get(name.strip().lower())
+            reading["kind"] = entry.get("kind") if entry.get("kind") in ("operating", "capital") else "operating"
             readings[item_key] = reading
     return {"payees": payees, "readings": readings}
 

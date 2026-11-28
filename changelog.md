@@ -33,6 +33,11 @@ Started 2026-11-15 at the owner's request, after Phase 6 was merged to `main`.
   that one payment and saves the words as its description.
 - **A lone cash number under KSh 100 must be marked** ("parking ksh 50"): "5 Nokia routers" in the
   cash box had been read as a KSh 5 expense. The cash box now says it's for money paid in cash only.
+- **"Check before saving" is one line per payment** (owner: the cards looked bogged down): date,
+  who was paid, what for, amount, category. The AI just fills the category; an amber box is the
+  only thing that asks for a look ("best guess"). Why, the payments' codes, type, remember and skip
+  sit behind ⋯ on each row. No banner unless the AI is busy, failed, or DeepSeek stood in.
+- **A message the AI read gets a category too**, so a paste usually saves with no picking.
 - Data fixed by hand the same day: expense UI9GX5KLMF (KSh 2,000, Derrick Weru) moved from
   11 Sep to 9 Nov 2026 at the owner's request, and the "Derrick Weru → Power & solar" rule
   deleted. Both are in `finance_audit_log`. No migration.

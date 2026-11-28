@@ -160,6 +160,14 @@ class WhatIsAcceptedBack(unittest.TestCase):
     def test_unknown_ids_are_ignored(self):
         self.assertEqual(self.parse({"payees": [{"id": "p7", "category": "Other"}]})["payees"], {})
 
+    def test_a_reading_carries_a_listed_category_only(self):
+        result = self.parse({"messages": [{"id": "m1", "amount_text": "2,350.00", "date_text": "03-11-2026",
+                                           "code": "QZ9XY8WV7U", "category": "Network equipment", "kind": "capital"}]})
+        self.assertEqual((result["readings"]["message-0"]["category_id"], result["readings"]["message-0"]["kind"]), (4, "capital"))
+        result = self.parse({"messages": [{"id": "m1", "amount_text": "2,350.00", "date_text": "03-11-2026",
+                                           "code": "QZ9XY8WV7U", "category": "Hardware stuff"}]})
+        self.assertIsNone(result["readings"]["message-0"]["category_id"])
+
     def test_a_reading_missing_a_part_is_dropped(self):
         result = self.parse({"messages": [{"id": "m1", "amount_text": "2,350.00", "date_text": None, "code": "QZ9XY8WV7U"}]})
         self.assertEqual(result["readings"], {})
