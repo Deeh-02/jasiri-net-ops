@@ -2311,7 +2311,19 @@ With no day quoted, the date box's day is used. In `suggest`,
 The check runs again in `apply_found` on save, and an answer the owner types
 to a question is added to the text it is checked against. Typed lines saying
 "reversed" or "received" reach the AI. `read_message` treats a line as a
-reversal or money in only when it carries a transaction code.
+reversal or money in only when it carries a transaction code. A reversal must
+also say "reversed" or "reversal": a bank's footer "To reverse, forward this
+SMS to 16120" is not one. That footer comes on KCB's receipt to the payer,
+`bank_paybill_receipt` ("Ksh 1000.00 received in a/c NAME 110***7058 on
+DD/MM/YYYY hh:mm PM. M-PESA Ref CODE"), which is read as the owner's payment
+to that account holder. It shares the M-Pesa code with M-Pesa's own message
+for the same payment, so if both are pasted it is kept only once. In "ai" mode the rules' reversal and money-in
+guesses aren't final. Those messages go to the AI as pieces too
+(`finance_ai.is_piece`), without the guess, which swayed it more than the
+text did. The AI may find an expense in one, checked by `verify_found` like
+any other (`pieces_text` accepts them), but such a message is never attached
+as detail. Each payment sent to the AI carries `lines_below`: the pieces
+right under it, which its title is written from.
 
 **`tools/finance_ai_eval.py`**: 40 tricky pastes run through the real
 `_review` and `suggest`: amounts, days, lists and splits, messages next to

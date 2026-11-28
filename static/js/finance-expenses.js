@@ -408,7 +408,7 @@ async function readManually(reason) {
 // title when a rule gave the category), and for anything the app couldn't read.
 function hasAiWork() {
     return review.items.some(i => i.status === "needs_category" || i.status === "ready"
-                                  || (i.status === "unrecognised" && i.key.startsWith("message-")));
+                                  || (["unrecognised", "reversal", "money_in"].includes(i.status) && i.key.startsWith("message-")));
 }
 
 async function requestSuggestions() {

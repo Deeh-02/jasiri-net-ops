@@ -464,6 +464,10 @@ class PiecesThatBelongToAPayment(unittest.TestCase):
         self.assertEqual([(m["text"], m["comes_after"]) for m in payload["pieces"]],
                          [(self.NOTE_ABOVE, None), (self.DATED_LINE, "p1")])
 
+    def test_the_lines_under_a_payment_are_on_the_payment_too(self):
+        payload, _ = finance_ai.build_request(self.items(), "", CATEGORIES)
+        self.assertEqual(payload["payees"][0]["lines_below"], [self.DATED_LINE])
+
     def test_on_save_the_piece_is_kept_and_its_tax_read_by_the_app(self):
         items = self.items()
         payment = next(i for i in items if i["status"] == "needs_category")
@@ -640,3 +644,33 @@ class ClaudeOutOfCredit(unittest.TestCase):
                 claude.ask_json("s", "u", {})
         self.assertEqual(caught.exception.kind, "no_credit")
         self.assertEqual(finance_ai._FAILURE_TEXT["no_credit"], "its account has run out of credit")
+
+
+class WhatTheRulesHeld(unittest.TestCase):
+    """A message the word rules took for a reversal or money received goes to
+    the AI with that guess; the AI may find an expense in it, checked as usual."""
+    RECEIPT = "Payment received KES 3,200.00 for SAMPLE HARDWARE LTD a/c 7788 from you via M-PESA ref QA1BC2DEZZ on 06/11/2026."
+
+    def test_the_held_message_is_sent_to_the_ai_as_a_piece(self):
+        items = review(self.RECEIPT)
+        self.assertEqual(items[0]["status"], "money_in")
+        payload, ids = finance_ai.build_request(items, "", CATEGORIES)
+        self.assertEqual([(p["id"], p["text"]) for p in payload["pieces"]], [("f1", self.RECEIPT)])
+        self.assertEqual(ids["f1"], "message-0")
+
+    def test_the_ai_may_overrule_it_and_the_save_checks_the_same_text(self):
+        items = review(self.RECEIPT)
+        reply = {"found": [{"pieces": ["f1"], "amount_text": "KES 3,200.00", "date_text": "06/11/2026",
+                            "code": "QA1BC2DEZZ", "method": "mpesa", "payee": "SAMPLE HARDWARE LTD"}]}
+        with mock.patch.object(finance_ai.claude, "ask_json", return_value=json.dumps(reply)):
+            found = finance_ai.suggest(items, "", CATEGORIES, TODAY)["found"]
+        self.assertEqual((found[0]["amount"], found[0]["spent_on"], found[0]["reference"]),
+                         (Decimal("3200.00"), date(2026, 11, 6), "QA1BC2DEZZ"))
+        updated, problems = finance_ai.apply_found(items, {"found-1": {"found": found[0]}}, TODAY, TODAY)
+        self.assertEqual((problems, updated[-1]["amount"]), ({}, Decimal("3200.00")))
+
+    def test_a_held_message_is_never_attached_as_detail(self):
+        items = review(f"{PAYBILL_CODE_ACCOUNT}\n{self.RECEIPT}")
+        payment = next(i for i in items if i["status"] == "needs_category")
+        attached = finance_ai.apply_attachments(items, {payment["key"]: {"attached": ["message-1"]}})
+        self.assertEqual(attached, set())

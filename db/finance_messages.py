@@ -34,6 +34,7 @@ _WHATSAPP_PREFIX = re.compile(
 # between them.
 _MESSAGE_START = re.compile(
     r"(?=\b[A-Z0-9]{10}\s+[Cc]onfirmed)|(?=\bDear\s)|(?=\bKES\s?[\d,]+(?:\.\d{2})?\s+paid to\b)"
+    r"|(?=\b(?:Ksh|KES)\s?[\d,]+(?:\.\d{2})?\s+received in a/c\b)"
 )
 
 
@@ -100,11 +101,20 @@ _PATTERNS = [
     ("bank_transfer", re.compile(
         rf"Transaction Ref: (?P<bank_txn>\d+) of {_AMOUNT} from A/c (?P<from_account>\S+) to A/c (?P<to_account>\S+) "
         r"on (?P<day>\d{2})/(?P<month>\d{2})/(?P<year>\d{4}) is Completed\.? Bank Ref: (?P<code>[A-Z0-9]+)")),
+    # The bank's receipt to the payer for an M-Pesa paybill payment into a
+    # bank account (KCB: "Ksh 1000.00 received in a/c R M MUGO CO ADVOCATES
+    # 110***7058 on 25/11/2026 04:05 PM. M-PESA Ref UKPGX36G2J. To reverse,
+    # forward this SMS to 16120"): the owner paid that account holder.
+    ("bank_paybill_receipt", re.compile(
+        rf"^{_AMOUNT} received in a/c (?P<payee>.+?) (?P<account>\d+\*+\d+) on (?P<day>\d{{1,2}})/(?P<month>\d{{1,2}})/"
+        rf"(?P<year>\d{{4}}) (?P<time>\d{{1,2}}:\d{{2}}\s?[AaPp][Mm])\.? M-?PESA Ref:? {_CODE}")),
     ("airtime", re.compile(rf"{_CONFIRMED}You bought {_AMOUNT} of airtime(?: for (?P<phone>\d+))? {_MPESA_WHEN}")),
 ]
 
 _FEE = re.compile(r"Transaction cost,?\s*(?:Ksh|KES)\s?(?P<fee>[\d,]+(?:\.\d{2})?)")
-_REVERSAL = re.compile(r"revers", re.IGNORECASE)
+# "has been reversed", "Reversal of ...": not a bank's "To reverse, forward
+# this SMS to 16120" footer on an ordinary payment.
+_REVERSAL = re.compile(r"\brevers(?:ed|al)\b", re.IGNORECASE)
 _MONEY_IN = re.compile(r"You have received|received (?:Ksh|KES)", re.IGNORECASE)
 
 # Payees who are private people. A person may be paid for any kind of work,
@@ -142,7 +152,7 @@ def payee_key(name):
 def _message_date(found, message_type):
     year = int(found["year"])
     if message_type != "bank_transfer":
-        year += 2000
+        year += 2000 if year < 100 else 0
     try:
         return date(year, int(found["month"]), int(found["day"]))
     except ValueError:

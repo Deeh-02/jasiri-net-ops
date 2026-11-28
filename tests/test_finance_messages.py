@@ -86,6 +86,16 @@ class ReadingOneMessage(unittest.TestCase):
         text = "QA1BC2DE9M Confirmed. Transaction QA1BC2DE3F has been reversed. Your account balance is now Ksh3,000.00."
         self.assertEqual(read_message(text, TODAY)["status"], "reversal")
 
+    def test_a_banks_receipt_for_a_paybill_payment_is_the_owners_payment(self):
+        # "To reverse, forward this SMS" is the bank's footer, not a reversal.
+        text = ("Ksh 1000.00 received in a/c SAMPLE ADVOCATES 110***7058 on 25/11/2026 04:05 PM. "
+                "M-PESA Ref QA1BC2DEXY. To reverse, forward this SMS to 16120")
+        result = read_message(text, TODAY)
+        self.assertEqual((result["status"], result["message_type"], result["amount"], result["spent_on"],
+                          result["payee"], result["account"], result["reference"], result["is_person"]),
+                         ("expense", "bank_paybill_receipt", Decimal("1000.00"), date(2026, 11, 25),
+                          "SAMPLE ADVOCATES", "110***7058", "QA1BC2DEXY", False))
+
     def test_money_received_is_not_an_expense(self):
         text = "QA1BC2DEAN Confirmed.You have received Ksh1,500.00 from JANE DOE 0700000002 on 5/11/26 at 9:00 AM"
         self.assertEqual(read_message(text, TODAY)["status"], "money_in")

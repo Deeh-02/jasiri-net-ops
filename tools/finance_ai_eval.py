@@ -153,6 +153,23 @@ CASES = {
                          "Total Fuliza M-PESA outstanding amount is Ksh 454.50 due on 28/12/26.",
                    alts=[[], [(Decimal("4.50"), TODAY)]], note="the interest only, if anything"),
 
+    "kcb_paybill_receipt": dict(paste=f"Ksh 1000.00 received in a/c SAMPLE ADVOCATES 110***7058 on {bank_date(D25)} "
+                                      f"04:05 PM. M-PESA Ref TKA1S2D3F4. To reverse, forward this SMS to 16120",
+                                rows=[(1000, D25)], note="the bank's receipt to the payer: the owner paid"),
+
+    "kcb_receipt_with_note": dict(paste=f"Ksh 1000.00 received in a/c SAMPLE ADVOCATES 110***7058 on {bank_date(D25)} "
+                                        f"04:05 PM. M-PESA Ref TKA1S2D3F5. To reverse, forward this SMS to 16120\n"
+                                        f"LIPA10WIFI KCB ACCOUNT Name Search",
+                                  rows=[(1000, D25)], note="the note is its title"),
+    "receipt_the_rule_calls_money_in": dict(
+        paste=f"Payment received KES 3,200.00 for SAMPLE HARDWARE LTD a/c 7788 from you via M-PESA "
+              f"ref TKP0O9I8U7 on {bank_date(D26)}. Thank you for shopping with us.",
+        rows=[(3200, D26)], note="the app's rule says money in; the AI should overrule it"),
+    "real_money_in": dict(paste=f"TKAA11BB22 Confirmed. You have received Ksh1,500.00 from JANE DOE 0700000000 on "
+                                f"{mpesa_date(D27)} at 9:00 AM New M-PESA balance is Ksh4,500.00.", rows=[]),
+    "real_reversal": dict(paste="TKBB22CC33 Confirmed. Transaction TKCC33DD44 has been reversed. "
+                                "Your account balance is now Ksh3,000.00.", rows=[]),
+
     # Words the rules used to catch before the AI saw them
     "typed_reversed": dict(paste="KPLC token payment got reversed so I paid again 2,000 today", rows=[(2000, TODAY)]),
     "typed_received": dict(paste="received the 6 routers from Gibson, paid him 6k cash today", rows=[(6000, TODAY)]),
@@ -258,6 +275,7 @@ def main():
         unread = [i for i in review if i["status"] == "unrecognised"]
         placed = set(result["attachments"]) | set(result["ignored"]) | {p for f in result["found"] for p in f["pieces"]}
         unplaced = [i["source_message"][:60] for i in unread if i["key"] not in placed]
+        # What the word rules took for a reversal or money in (the AI judges it too).
         held = [i["status"] for i in review if i["status"] in ("reversal", "money_in")]
         print(f"{'PASS' if ok else 'FAIL'} {name} ({seconds:.0f}s, {result['source']})")
         if verbose or not ok:
@@ -271,7 +289,7 @@ def main():
             if unplaced:
                 print(f"     not placed by the AI: {unplaced}")
             if held:
-                print(f"     held by the rules, never sent to the AI: {held}")
+                print(f"     the word rules guessed: {held}")
     print(f"\n{passed}/{len(outcomes)} passed  (answered by {', '.join(f'{k}: {v}' for k, v in sources.items())})")
     return 0 if passed == len(outcomes) else 1
 

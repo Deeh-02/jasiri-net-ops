@@ -110,14 +110,16 @@ message "type", "is_person" (a private person, not a business), the "payments" (
 KSh and date), "what_for" (the owner's own words about this payment, when given: it \
 outranks everything else) and "history": how earlier payments to this same payee (or, for \
 a bank transfer, to the same masked number) were categorised, most used first, with some \
-of their descriptions and who the owner said was paid ("known_as"). For each, give:
+of their descriptions and who the owner said was paid ("known_as"), and "lines_below": the \
+pieces of the paste right under this payment (also listed in "pieces"), usually the owner \
+saying what it was for. For each, give:
   "category": the best name EXACTLY as written in "categories" ("Other" only if nothing fits);
   "kind": "capital" only for equipment bought to keep for years (routers, OLTs, solar \
 panels, vehicles, tools), otherwise "operating";
   "description": the expense's title, 2 to 6 words saying what was bought or paid for \
 (e.g. "SMS top-up", "Motorbike fuel", "5 Nokia routers", "E-Citizen fee"). Use what_for, \
-then any pieces that describe the payment, then the name and the history; null only if \
-nothing hints at it;
+then lines_below and any other pieces that describe the payment, then the name and the \
+history; null only if nothing hints at it;
   "payee": who was actually paid, only when "payee" is null (a bank transfer to a masked \
 number): a name the pieces say ("paid Gibson Ndunge") or, failing that, the history's \
 "known_as"; otherwise null;
@@ -129,9 +131,22 @@ nothing said about this payment: pick the likeliest and give false.
 "category"). For each, give "title", worded as a "description" above, and "payee" as for \
 payees.
 - "pieces": everything else in the paste, in order, each with "comes_after": the id of the \
-payment just above it ("p…" or "t…"), or null. Sort every piece into one of these:
+payment just above it ("p…" or "t…"), or null. Pieces include payment messages in formats \
+the app doesn't know, from any bank or M-Pesa: read each from its whole text and work out \
+who paid whom. The owner paid when the money went from them to someone else: "sent to", \
+"paid to", "debited", "received in a/c SOME ADVOCATES 110***7058" (a bank's receipt to \
+the payer), or a shop's or supplier's receipt to its customer, the owner ("Payment \
+received ... from you", "Thank you for shopping with us"): a message sent TO the owner \
+saying someone else received money FROM them is the owner paying. It is money in only when the owner (or their account) received it: \
+"You have received", "credited to your account", "received from <a customer>". It is a \
+reversal only when it says a transaction was reversed; a footer such as "To reverse, \
+forward this SMS to 16120" is not one. Sort every piece into one of these:
   (a) Detail about one of the payments (an invoice line, a subtotal, a tax line, a note \
-about it, even one written above it): list it in "attach" with "to": that payment's id.
+about it, even one written above it): list it in "attach" with "to": that payment's id. A \
+short line right under a payment that names an item, service or purpose ("6 Nokia \
+Routers", "LIPA10WIFI KCB ACCOUNT Name Search", "for the Mwiki site") is the owner saying \
+what that payment was for: attach it and build that payment's title from it. Leave such a \
+line out only when it plainly isn't about the payment.
   (b) Money paid out that the app didn't read (a cash payment told in words, a payment \
 message in a format the app doesn't know, one line naming several payments): add one entry \
 to "found" per expense, with "pieces": the ids of every piece it comes from. Copy \
@@ -203,6 +218,17 @@ def reply_schema(category_names):
 # Review statuses the AI is asked about: a category and title for payments
 # with no rule yet, a title alone for those a rule filled.
 _ASKED_ABOUT = ("needs_category", "ready")
+
+# Pieces of the paste the AI reads: what the app couldn't read, and what its
+# simple rules took for a reversal or money received, which the AI may
+# overrule (a bank's "To reverse, forward this SMS" footer on a payment, a
+# receipt to the payer saying "received in a/c ..."). The rule's guess is not
+# sent: it swayed the AI more than the text did.
+_PIECE_STATUSES = ("unrecognised", "reversal", "money_in")
+
+
+def is_piece(item):
+    return item["status"] in _PIECE_STATUSES and item["key"].startswith("message-")
 
 
 def history_keys(review):
@@ -349,12 +375,19 @@ def build_request(review, note, categories, history=None, examples=None, what_fo
     for item in review:
         if item["status"] in _ASKED_ABOUT:
             last_payment = id_of.get(item.get("group_key") if item["status"] == "needs_category" else item["key"])
-        elif item["status"] == "unrecognised" and item["key"].startswith("message-") and only is None:
+        elif is_piece(item) and only is None:
             unread.append(item)
             above[item["key"]] = last_payment
     for n, item in enumerate(unread[:MAX_PIECES_PER_CALL], start=1):
         ids[f"f{n}"] = item["key"]
         pieces.append({"id": f"f{n}", "text": scrub(item["source_message"])[:600], "comes_after": above[item["key"]]})
+    # The lines right under a payment, on the payment itself too: they are
+    # usually what it was for, and the title is written from them.
+    by_id = {entry["id"]: entry for entry in payees + titles}
+    for piece in pieces:
+        entry = by_id.get(piece["comes_after"])
+        if entry is not None and len(entry.setdefault("lines_below", [])) < 6:
+            entry["lines_below"].append(piece["text"][:200])
 
     payload = {
         "categories": [c["name"] for c in categories if c.get("is_active", True)],
@@ -799,13 +832,13 @@ def verify_found(found, text, today, default_day):
 
 def pieces_text(review, piece_keys, answer=None):
     """The text an expense was found in: its pieces (only ones the app
-    couldn't read) and the owner's answer to the AI's question. None if a
-    piece isn't one of those."""
+    couldn't read, or its rules held as a reversal or money in) and the
+    owner's answer to the AI's question. None if a piece isn't one of those."""
     by_key = {item["key"]: item for item in review}
     lines = []
     for key in piece_keys:
         piece = by_key.get(key)
-        if piece is None or piece["status"] != "unrecognised":
+        if piece is None or not is_piece(piece):
             return None
         lines.append(piece["source_message"].strip())
     if answer and answer.strip():

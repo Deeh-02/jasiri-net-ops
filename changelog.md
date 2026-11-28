@@ -74,6 +74,19 @@ Started 2026-11-15 at the owner's request, after Phase 6 was merged to `main`.
   even when a saved rule already gave the category. Failing that, the name used for that number
   before is filled in. A name the message itself gives, or one the owner typed, is never
   replaced.
+- **KCB's receipt for a paybill payment is read as your payment.** The SMS the bank sends when
+  you pay into an account through M-Pesa ("Ksh 1000.00 received in a/c R M MUGO CO ADVOCATES
+  110***7058 … M-PESA Ref …") was held as a reversal, because of its footer "To reverse,
+  forward this SMS to 16120". The app now reads it like any other payment message. A message is
+  a reversal only when it says "reversed" or "reversal".
+- **The AI judges what the word rules hold back.** A message the app's rules took for a reversal
+  or money received is now sent to the AI as well. The AI works out who paid whom from the
+  whole text, so a payment message in a format the app doesn't know isn't lost: a bank's
+  receipt to the payer, or a shop's "Payment received … from you". Real money in and real
+  reversals are still left out. The AI's amounts and codes are checked the same way.
+- **The line under a payment is its title.** The lines pasted right under a payment are put
+  on that payment for the AI ("LIPA10WIFI KCB ACCOUNT Name Search" → "Name search fee").
+- `tools/finance_ai_eval.py`: 45 cases, all passing on DeepSeek (Claude had no credit).
 - **Edge cases in pastes, tested against the real AI.** 40 tricky pastes were run through
   Claude. 15 of the first 28 passed. After these changes all 40 pass.
   - The app now reads amounts written as "500 bob", "2,000/-", "Sh. 300", "2 thao",
