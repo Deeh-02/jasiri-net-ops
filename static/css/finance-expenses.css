@@ -482,3 +482,79 @@
 .fin-exp-edit-items {
     margin-bottom: 12px;
 }
+
+/* The AI's questions, and "Fill in myself" (also under Not saved). */
+.fin-exp-ask {
+    border: 1px solid color-mix(in srgb, var(--info) 35%, var(--border));
+    border-radius: var(--radius);
+    padding: 12px 14px;
+    margin-bottom: 10px;
+}
+
+.fin-exp-ask pre {
+    margin: 0 0 8px;
+    white-space: pre-wrap;
+    word-break: break-word;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 12px;
+    color: var(--text-soft);
+}
+
+.fin-exp-ask-q {
+    margin: 0 0 8px;
+    font-weight: 600;
+}
+
+.fin-exp-ask-reply {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    flex-wrap: wrap;
+}
+
+.fin-exp-ask-reply input {
+    flex: 1 1 260px;
+}
+
+.fin-exp-link {
+    background: none;
+    border: none;
+    padding: 0;
+    color: var(--accent);
+    cursor: pointer;
+    font: inherit;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+}
+
+.fin-exp-fill {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+    gap: 10px;
+    margin-top: 10px;
+    padding-top: 10px;
+    border-top: 1px dashed var(--border);
+}
+
+.fin-exp-fill label {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 12.5px;
+    color: var(--text-dim);
+}
+
+.fin-exp-fill-wide {
+    grid-column: span 2;
+}
+
+.fin-exp-fill-actions {
+    grid-column: 1 / -1;
+    display: flex;
+    gap: 8px;
+    justify-content: flex-end;
+}
+
+.fin-exp-fill [data-fill-msg]:empty {
+    display: none;
+}

@@ -98,6 +98,19 @@ Started 2026-11-15 at the owner's request, after Phase 6 was merged to `main`.
   Expense 443 (the Cat6 order) was filled from its saved lines (audited).
 - The edit box scrolls when it's taller than the screen, so Original message and Save can be
   reached.
+- **The AI asks you, and you can answer or fill it in.** When only you can settle something,
+  the AI asks instead of leaving it out. Typically that's money coming in pasted on the
+  expenses screen ("You received KSh 5,000 from KCB on 27 Nov: what did you pay with it?").
+  - **Answer in your own words** ("3,500 to the fundi for poles, the rest was lunch"). Just
+    that message is read again with your answer. Every amount and day must be in the message
+    or your answer, so "the rest" (1,500, worked out) comes back as "How much?" for you to
+    confirm.
+  - **Fill in myself** opens a small form (amount, day, paid by, paid to, title, category),
+    pre-filled where the AI could check the figures. Anything under "Not saved" has it too,
+    so it also works in manual mode.
+- **One message, several expenses, no loss.** A code is saved once, so when one message paid
+  for several expenses the later ones are saved as CODE-2, CODE-3 (as fees are CODE-FEE).
+  Before this, the second one would have been skipped as "already saved".
 - The ✨ marks for AI suggestions are gone from the Expenses page. The AI's reason for a
   category shows when you hover over it.
 - **Edge cases in pastes, tested against the real AI.** 40 tricky pastes were run through

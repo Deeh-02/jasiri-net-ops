@@ -2341,6 +2341,25 @@ saved `source_message`, which by then includes the attached pieces, so what
 is stored has passed the same check. The total of the items isn't forced to
 equal `amount`; the edit box shows the gap.
 
+**Asking the owner.** The reply's `ask` holds pieces only the owner can
+settle: a question, plus amount and day quotes for pre-filling, kept by
+`checked_asks` only if they are in the piece. A typical case is money coming
+in, pasted on an expenses screen, so probably spent. There are two ways to
+settle a question:
+- **An answer in words.** `/suggest` is called with
+  `answers: {piece: text}`, and `build_request` then sends only those pieces,
+  each with `owner_said`. A find from them is checked against the piece plus
+  the answer, and carries `said` so that `apply_found` checks the same text on
+  save.
+- **"Fill in myself"** (offered under Not saved too). The page makes a found
+  expense whose `said` is the typed amount and day, so the same check holds:
+  the amount and day are the owner's own words.
+
+A code can repeat across found expenses (one message, several expenses), but
+`expenses.reference` is unique. `apply_found` therefore saves the later ones
+as CODE-2, CODE-3, including when a payment the app read already uses the
+code.
+
 **`tools/finance_ai_eval.py`**: 40 tricky pastes run through the real
 `_review` and `suggest`: amounts, days, lists and splits, messages next to
 words, and things that aren't expenses. Each case states the rows the review

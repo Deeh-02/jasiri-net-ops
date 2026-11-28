@@ -168,8 +168,11 @@ class FoundExpense(BaseModel):
     code: str | None = Field(None, max_length=40)
     method: Literal["cash", "mpesa", "bank"] | None = None
     payee: str | None = Field(None, max_length=120)
-    # What the owner typed in answer to the AI's question (e.g. the amount).
+    # What the owner typed in answer to "How much?".
     answer: str | None = Field(None, max_length=60)
+    # What the owner told the AI about these pieces (its "ask"), or the
+    # amount and day they filled in themselves: checked with the pieces.
+    said: str | None = Field(None, max_length=400)
 
 
 class ItemQuote(BaseModel):
@@ -204,6 +207,10 @@ class SuggestExpenses(PastedExpenses):
     what_for: dict[str, Annotated[str, Field(max_length=300)]] = Field(default_factory=dict, max_length=100)
     # Ask about this one group again (after its "What was it for?" changed).
     only: str | None = Field(None, max_length=120)
+    # The owner's answers to the AI's questions, by piece key: just those
+    # pieces are read again with what the owner said.
+    answers: dict[Annotated[str, Field(max_length=40)], Annotated[str, Field(max_length=300)]] = Field(
+        default_factory=dict, max_length=40)
 
 
 class SaveExpenses(PastedExpenses):
@@ -245,7 +252,8 @@ def suggest_expenses(body: SuggestExpenses, current_user: dict = Depends(require
     review_day = now_eat().date()
     try:
         result = finance_ai.suggest(review, body.note, categories, review_day, history, examples,
-                                    body.what_for, body.only, default_day=body.cash_date or review_day)
+                                    body.what_for, body.only, default_day=body.cash_date or review_day,
+                                    answers=body.answers)
     except finance_ai.Unavailable as failure:
         return {"enabled": True, "error": str(failure)}
     return _plain(dict(result, enabled=True))

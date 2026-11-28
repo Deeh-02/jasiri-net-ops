@@ -727,3 +727,76 @@ class ItemsBought(unittest.TestCase):
         # The made-up item has nothing in the text: it is not saved.
         self.assertEqual([i["name"] for i in saved], ["Adapter boxes", "Tapes", "Cable ties", "Cat6 cable"])
         self.assertEqual(saved[3]["total"], "31800.00")
+
+
+class AskingTheOwner(unittest.TestCase):
+    """What only the owner can settle: the AI asks, the owner answers in
+    words (that piece is read again with the answer) or fills it in."""
+    FROM_BANK = "QA1BC2DEKC Confirmed.You have received Ksh5,000.00 from KCB 1 501901 on 13/11/26 at 9:19 PM"
+
+    def items(self):
+        return review(self.FROM_BANK)
+
+    def test_a_question_comes_back_with_what_it_quoted_checked(self):
+        items = self.items()
+        reply = {"ask": [{"piece": "f1", "question": "You received KSh 5,000 from KCB: what did you pay with it?",
+                          "amount_text": "Ksh5,000.00", "date_text": "13/11/26"}]}
+        with mock.patch.object(finance_ai.claude, "ask_json", return_value=json.dumps(reply)):
+            asks = finance_ai.suggest(items, "", CATEGORIES, TODAY)["asks"]
+        self.assertEqual(asks["message-0"]["amount"], Decimal("5000.00"))
+        self.assertEqual(asks["message-0"]["spent_on"], date(2026, 11, 13))
+        # A quote that isn't in the message is not pre-filled.
+        reply["ask"][0].update(amount_text="Ksh6,000.00", date_text="yesterday")
+        with mock.patch.object(finance_ai.claude, "ask_json", return_value=json.dumps(reply)):
+            asks = finance_ai.suggest(items, "", CATEGORIES, TODAY)["asks"]
+        self.assertEqual((asks["message-0"]["amount"], asks["message-0"]["spent_on"]), (None, None))
+
+    def test_an_answer_sends_only_that_piece_with_what_the_owner_said(self):
+        bank_and_till = f"{TILL}\n{self.FROM_BANK}"
+        items = review(bank_and_till)
+        payload, ids = finance_ai.build_request(items, "", CATEGORIES, answers={"message-1": "paid Gibson for 5 routers"})
+        self.assertEqual((payload["payees"], payload["titles"]), ([], []))
+        self.assertEqual([(p["text"], p["owner_said"]) for p in payload["pieces"]],
+                         [(self.FROM_BANK, "paid Gibson for 5 routers")])
+
+    def test_what_it_finds_from_the_answer_is_checked_with_the_answer_and_saved(self):
+        items = self.items()
+        said = "paid Gibson 4,500 for 5 routers, kept the rest"
+        reply = {"found": [{"pieces": ["f1"], "amount_text": "4,500", "date_text": "13/11/26", "payee": "Gibson",
+                            "description": "5 routers", "category": "Network equipment", "kind": "operating"}]}
+        with mock.patch.object(finance_ai.claude, "ask_json", return_value=json.dumps(reply)):
+            found = finance_ai.suggest(items, "", CATEGORIES, TODAY, answers={"message-0": said})["found"]
+        self.assertEqual((found[0]["amount"], found[0]["spent_on"], found[0]["said"]),
+                         (Decimal("4500"), date(2026, 11, 13), said))
+        updated, problems = finance_ai.apply_found(items, {"found-1": {"found": found[0]}}, TODAY, TODAY)
+        self.assertEqual((problems, updated[-1]["amount"]), ({}, Decimal("4500")))
+        # Without the owner's words the 4,500 isn't in the text: not saved.
+        _, problems = finance_ai.apply_found(items, {"found-1": {"found": dict(found[0], said=None)}}, TODAY, TODAY)
+        self.assertEqual(problems, {"found-1": "That amount isn't in what was pasted."})
+
+    def test_filled_in_by_the_owner_is_saved_from_their_own_figures(self):
+        items = self.items()
+        filled = {"pieces": ["message-0"], "amount_text": "5000", "date_text": "13/11/2026", "method": "mpesa",
+                  "said": "5000 13/11/2026"}
+        updated, problems = finance_ai.apply_found(items, {"found-1": {"found": filled}}, TODAY, TODAY)
+        self.assertEqual(problems, {})
+        self.assertEqual((updated[-1]["amount"], updated[-1]["spent_on"], updated[-1]["method"]),
+                         (Decimal("5000"), date(2026, 11, 13), "mpesa"))
+
+
+class OneCodeSeveralExpenses(unittest.TestCase):
+    def test_later_expenses_from_one_message_get_their_own_code(self):
+        items = review("QA1BC2DEKC Confirmed.You have received Ksh5,000.00 from KCB 1 501901 on 13/11/26 at 9:19 PM")
+        said = "3,500 to the fundi for poles, 1,500 lunch"
+        found = {key: {"found": {"pieces": ["message-0"], "amount_text": amount, "date_text": "13/11/26",
+                                 "code": "QA1BC2DEKC", "said": said}}
+                 for key, amount in (("found-1", "3,500"), ("found-2", "1,500"))}
+        updated, problems = finance_ai.apply_found(items, found, TODAY, TODAY)
+        self.assertEqual(problems, {})
+        self.assertEqual([i["reference"] for i in updated if i.get("ai_read")], ["QA1BC2DEKC", "QA1BC2DEKC-2"])
+
+    def test_a_code_the_app_read_isnt_reused(self):
+        items = review(TILL)
+        found = {"found-1": {"found": {"pieces": [], "amount_text": "500", "code": "QA1BC2DE4G", "said": "500 QA1BC2DE4G"}}}
+        updated, problems = finance_ai.apply_found(items, found, TODAY, TODAY)
+        self.assertEqual((problems, updated[-1]["reference"]), ({}, "QA1BC2DE4G-2"))

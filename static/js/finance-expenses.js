@@ -365,7 +365,12 @@ async function readIntoReview(text) {
                     // Unread pieces the AI said describe a payment: piece key -> that payment's item key.
                     attachedTo: {},
                     // Unread pieces the AI left out, with why: piece key -> why.
-                    ignored: {} };
+                    ignored: {},
+                    // The AI's questions about pieces only the owner can settle:
+                    // piece key -> {question, amount, spent_on, state, error}.
+                    asks: {},
+                    // The piece whose "Fill in myself" form is open, if any.
+                    filling: null };
     for (const item of data.items) {
         if (item.status === "ready") {
             fresh.choices[item.key] = { category_id: item.suggestion.category_id, kind: item.suggestion.kind,
@@ -467,24 +472,120 @@ async function requestSuggestions() {
     // Expenses the AI found in words: each becomes a row of its own. Its
     // amount was checked against the paste by the server; one with no amount
     // carries the AI's question instead.
-    const pieceText = keys => keys.map(k => asked.items.find(i => i.key === k)?.source_message || "").join("\n");
-    for (const found of data.found || []) {
-        asked.items.push({ key: found.key, status: "found", amount: found.amount, spent_on: found.spent_on,
-                           reference: found.reference, method: found.method, payee: found.payee,
-                           question: found.question, pieces: found.pieces, warnings: found.warnings || [],
-                           source_message: pieceText(found.pieces) });
-        asked.choices[found.key] = {
-            category_id: found.category_id || null, kind: found.kind || "operating", payee: found.payee || "",
-            description: found.title || "", remember: false, skip: false, ai_suggested: !!found.category_id,
-            aiMark: found.category_id ? { category_id: found.category_id, kind: found.kind, confident: true } : null,
-            items: found.items_checked?.length ? found.items || [] : [], itemsChecked: found.items_checked || null,
-            found: { pieces: found.pieces, amount_text: found.amount_text, count_text: found.count_text || null,
-                     date_text: found.date_text,
-                     code: found.code, method: found.method },
-        };
-    }
+    for (const found of data.found || []) addFound(asked, found);
     asked.ignored = data.ignored || {};
+    asked.asks = Object.fromEntries(Object.entries(data.asks || {}).map(([k, a]) => [k, { ...a }]));
     asked.ai = { state: "done", source: data.source, claudeFailure: data.claude_failure };
+    renderReview();
+}
+
+// A key for a new found row: "found-n", never one already on screen (the
+// server numbers each answer's finds from 1).
+function nextFoundKey(asked) {
+    let n = asked.items.filter(i => i.key.startsWith("found-")).length + 1;
+    while (asked.items.some(i => i.key === `found-${n}`)) n += 1;
+    return `found-${n}`;
+}
+
+// An expense the AI found in words becomes a row of its own. Its amount was
+// checked against the paste (and anything the owner said) by the server; one
+// with no amount carries the AI's "How much?" instead.
+function addFound(asked, found) {
+    const key = nextFoundKey(asked);
+    const pieceText = found.pieces.map(k => asked.items.find(i => i.key === k)?.source_message || "").join("\n");
+    asked.items.push({ key, status: "found", amount: found.amount, spent_on: found.spent_on,
+                       reference: found.reference, method: found.method, payee: found.payee,
+                       question: found.question, pieces: found.pieces, warnings: found.warnings || [],
+                       source_message: [pieceText, found.said].filter(Boolean).join("\n") });
+    asked.choices[key] = {
+        category_id: found.category_id || null, kind: found.kind || "operating", payee: found.payee || "",
+        description: found.title || "", remember: false, skip: false, ai_suggested: !!found.category_id,
+        aiMark: found.category_id ? { category_id: found.category_id, kind: found.kind, confident: true } : null,
+        items: found.items_checked?.length ? found.items || [] : [], itemsChecked: found.items_checked || null,
+        found: { pieces: found.pieces, amount_text: found.amount_text, count_text: found.count_text || null,
+                 date_text: found.date_text, code: found.code, method: found.method, said: found.said || null },
+    };
+}
+
+// The owner answered the AI's question about one piece: just that piece is
+// read again with what they said. What it finds is checked like anything
+// else; if it asks again, the new question replaces the old.
+async function answerAsk(pieceKey, said) {
+    const asked = review, ask = asked.asks[pieceKey];
+    if (!ask || !said.trim()) return;
+    Object.assign(ask, { state: "reading", error: null, said });
+    renderReview();
+    const res = await fetch("/finance/expenses/suggest", {
+        method: "POST", headers: authHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ ...asked.text, answers: { [pieceKey]: said.trim() } }),
+    }).catch(() => null);
+    if (review !== asked) return;
+    const data = res && res.ok ? await res.json() : null;
+    if (!data || data.error || !data.enabled) {
+        Object.assign(ask, { state: null, error: `${data?.error || "The AI couldn't be reached."} Fill it in yourself instead.` });
+        renderReview();
+        return;
+    }
+    for (const found of data.found || []) addFound(asked, found);
+    if (data.asks?.[pieceKey]) {
+        asked.asks[pieceKey] = { ...data.asks[pieceKey], said };
+    } else {
+        delete asked.asks[pieceKey];
+        if (data.ignored?.[pieceKey]) asked.ignored[pieceKey] = data.ignored[pieceKey];
+    }
+    renderReview();
+}
+
+// "Fill in myself": the owner types the expense for a piece of the paste.
+// The amount and day they type are sent as their own words ("said"), which
+// the server checks the expense against, as it does an answer.
+function fillFormHtml(pieceKey) {
+    const ask = review.asks[pieceKey] || {};
+    const method = review.items.find(i => i.key === pieceKey)?.source_message?.match(/M-?PESA|Confirmed/i) ? "mpesa" : "cash";
+    return `
+        <div class="fin-exp-fill" data-fill-form="${esc(pieceKey)}">
+            <label>Amount (KSh)<input type="number" class="control" data-fill-field="amount" min="1" step="0.01" value="${esc(ask.amount ?? "")}"></label>
+            <label>Day<input type="date" class="control" data-fill-field="day" max="${today()}" value="${esc(ask.spent_on || review.text.cash_date || today())}"></label>
+            <label>Paid by<select class="control" data-fill-field="method">
+                ${[["mpesa", "M-Pesa"], ["cash", "Cash"], ["bank", "Bank"]].map(([v, l]) => `<option value="${v}" ${v === method ? "selected" : ""}>${l}</option>`).join("")}
+            </select></label>
+            <label>Paid to<input type="text" class="control" data-fill-field="payee" maxlength="120" placeholder="Who was paid"></label>
+            <label class="fin-exp-fill-wide">Title<input type="text" class="control" data-fill-field="title" maxlength="300" placeholder="What was bought or paid for"></label>
+            <label>Category<select class="control" data-fill-field="category">${categoryOptions(null, { placeholder: true })}</select></label>
+            <div class="fin-exp-fill-actions">
+                <button type="button" class="btn-secondary" data-fill-cancel>Cancel</button>
+                <button type="button" class="btn-primary" data-fill-add="${esc(pieceKey)}">Add expense</button>
+            </div>
+            <p class="fin-exp-warn" data-fill-msg></p>
+        </div>`;
+}
+
+function addFilledIn(form) {
+    const pieceKey = form.dataset.fillForm;
+    const field = name => form.querySelector(`[data-fill-field="${name}"]`).value.trim();
+    const amount = Number(field("amount")), day = field("day"), categoryId = Number(field("category")) || null;
+    const problem = !(amount > 0) ? "Type the amount." : !day || day > today() ? "Pick a day, not in the future."
+                  : !categoryId ? "Pick a category." : null;
+    if (problem) {
+        form.querySelector("[data-fill-msg]").textContent = problem;
+        return;
+    }
+    const [y, m, d] = day.split("-");
+    const dateText = `${d}/${m}/${y}`, amountText = String(amount);
+    const method = field("method"), payee = field("payee");
+    const key = nextFoundKey(review);
+    const piece = review.items.find(i => i.key === pieceKey);
+    review.items.push({ key, status: "found", amount, spent_on: day, reference: null, method, payee,
+                        question: null, pieces: [pieceKey], warnings: [],
+                        source_message: `${piece?.source_message || ""}\nFilled in: ${amountText} ${dateText}` });
+    review.choices[key] = {
+        category_id: categoryId, kind: "operating", payee, description: field("title"), remember: false, skip: false,
+        ai_suggested: false, items: [], itemsChecked: null,
+        found: { pieces: [pieceKey], amount_text: amountText, count_text: null, date_text: dateText, code: null,
+                 method, said: `${amountText} ${dateText}` },
+    };
+    delete review.asks[pieceKey];
+    review.filling = null;
     renderReview();
 }
 
@@ -704,8 +805,28 @@ function renderReview() {
     const duplicates = items.filter(i => i.status === "duplicate");
     // Pieces the AI placed (on a payment, or in an expense it found) are not "not saved".
     const usedPieces = new Set(items.filter(i => i.status === "found").flatMap(i => i.pieces));
-    const notSaved = items.filter(i => NOT_SAVED_LABEL[i.status] && !review.attachedTo[i.key] && !usedPieces.has(i.key));
+    const notSaved = items.filter(i => NOT_SAVED_LABEL[i.status] && !review.attachedTo[i.key] && !usedPieces.has(i.key)
+                                       && !review.asks[i.key]);
+    const asks = Object.entries(review.asks).filter(([key]) => !usedPieces.has(key));
     const parts = [aiStatusHtml()];
+
+    if (asks.length) {
+        parts.push(`<h3 class="fin-exp-sub">The AI has ${asks.length === 1 ? "a question" : `${asks.length} questions`}</h3>`);
+        parts.push(asks.map(([key, ask]) => `
+            <div class="fin-exp-ask" data-ask="${esc(key)}">
+                <pre>${esc(items.find(i => i.key === key)?.source_message || "")}</pre>
+                <p class="fin-exp-ask-q">${esc(ask.question)}</p>
+                ${ask.state === "reading" ? `<p class="fin-exp-ai-status" role="status">Reading what you said…</p>` : `
+                <div class="fin-exp-ask-reply">
+                    <input type="text" class="control" data-ask-answer maxlength="300" value="${esc(ask.said || "")}"
+                        placeholder="Tell it in your own words, e.g. paid Gibson for 5 routers" aria-label="Your answer">
+                    <button type="button" class="btn-primary" data-ask-send>Send</button>
+                    <button type="button" class="fin-exp-link" data-fill="${esc(key)}">Fill in myself</button>
+                </div>`}
+                ${ask.error ? `<p class="fin-exp-warn">${esc(ask.error)}</p>` : ""}
+                ${review.filling === key ? fillFormHtml(key) : ""}
+            </div>`).join(""));
+    }
 
     if (reviewRows.length) {
         parts.push(`
@@ -729,8 +850,10 @@ function renderReview() {
             <div class="fin-exp-raw">
                 <div class="fin-exp-raw-why">${review.ignored[i.key] ? `Left out: ${esc(review.ignored[i.key])}`
                     : review.ai?.state === "done" && i.status === "unrecognised" ? "The AI found no expense here"
-                    : `${esc(NOT_SAVED_LABEL[i.status])}${i.reason ? `: ${esc(i.reason)}` : ""}`}</div>
+                    : `${esc(NOT_SAVED_LABEL[i.status])}${i.reason ? `: ${esc(i.reason)}` : ""}`}
+                    ${i.key.startsWith("message-") && review.filling !== i.key ? ` · <button type="button" class="fin-exp-link" data-fill="${esc(i.key)}">Fill in myself</button>` : ""}</div>
                 <pre>${esc(i.source_message)}</pre>
+                ${review.filling === i.key ? fillFormHtml(i.key) : ""}
             </div>`).join(""));
     }
 
@@ -769,6 +892,8 @@ function renderSaveSummary() {
     let text = toSave.length ? `Save ${toSave.length} expense${toSave.length === 1 ? "" : "s"} · ${money(total)}` : "Nothing chosen to save yet";
     if (fees) text += ` (+ ${money(fees)} fees)`;
     if (missing.length) text += ` · ${missing.length} still need${missing.length === 1 ? "s" : ""} a category or amount`;
+    const open = Object.keys(review.asks).length;
+    if (open) text += ` · ${open} question${open === 1 ? "" : "s"} from the AI above`;
     // Each expense counts in the month its money left, from the message's
     // date. Said here, and flagged when it isn't the month on screen, so a
     // message from another month is never a surprise after saving.
@@ -818,6 +943,29 @@ function onReviewChange(e) {
 }
 
 function toggleRowDetail(e) {
+    const send = e.target.closest("[data-ask-send]");
+    if (send) {
+        const box = send.closest("[data-ask]");
+        answerAsk(box.dataset.ask, box.querySelector("[data-ask-answer]").value);
+        return;
+    }
+    const fill = e.target.closest("[data-fill]");
+    if (fill) {
+        review.filling = fill.dataset.fill;
+        renderReview();
+        document.querySelector(`[data-fill-form="${CSS.escape(review.filling)}"] [data-fill-field="amount"]`)?.focus();
+        return;
+    }
+    if (e.target.closest("[data-fill-cancel]")) {
+        review.filling = null;
+        renderReview();
+        return;
+    }
+    const add = e.target.closest("[data-fill-add]");
+    if (add) {
+        addFilledIn(add.closest("[data-fill-form]"));
+        return;
+    }
     // "Not part of this": the piece goes back to Not saved.
     const detach = e.target.closest("[data-detach]");
     if (detach) {
@@ -891,6 +1039,11 @@ export function initFinanceExpenses() {
     document.getElementById("fin-exp-save-btn").addEventListener("click", saveReview);
     document.getElementById("fin-exp-review-body").addEventListener("change", onReviewChange);
     document.getElementById("fin-exp-review-body").addEventListener("click", toggleRowDetail);
+    document.getElementById("fin-exp-review-body").addEventListener("keydown", (e) => {
+        if (e.key !== "Enter" || !e.target.matches("[data-ask-answer]")) return;
+        e.preventDefault();
+        answerAsk(e.target.closest("[data-ask]").dataset.ask, e.target.value);
+    });
 
     document.getElementById("fin-exp-month").addEventListener("change", (e) => {
         if (e.target.value) navigate(`finance-expenses/${e.target.value}`, { replace: true });

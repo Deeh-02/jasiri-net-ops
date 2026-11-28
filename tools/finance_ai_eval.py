@@ -169,6 +169,9 @@ CASES = {
         paste=f"Payment received KES 3,200.00 for SAMPLE HARDWARE LTD a/c 7788 from you via M-PESA "
               f"ref TKP0O9I8U7 on {bank_date(D26)}. Thank you for shopping with us.",
         rows=[(3200, D26)], note="the app's rule says money in; the AI should overrule it"),
+    "money_from_bank_alone": dict(paste=f"TKRGX3HRGC Confirmed.You have received Ksh5,000.00 from KCB 1 501901 on "
+                                        f"{mpesa_date(D27)} at 9:19 PM", rows=[], asks=1,
+                                  note="pasted here, so probably spent: ask what it paid for"),
     "real_money_in": dict(paste=f"TKAA11BB22 Confirmed. You have received Ksh1,500.00 from JANE DOE 0700000000 on "
                                 f"{mpesa_date(D27)} at 9:00 AM New M-PESA balance is Ksh4,500.00.", rows=[]),
     "real_reversal": dict(paste="TKBB22CC33 Confirmed. Transaction TKCC33DD44 has been reversed. "
@@ -276,7 +279,8 @@ def main():
         rows = rows_shown(review, result)
         item_lists = [r["checked"] for r in result.get("items", {}).values()] + \
                      [f["items_checked"] for f in result["found"] if f.get("items_checked")]
-        ok = passes(case, rows) and ("items" not in case or [len(i) for i in item_lists] == [case["items"]])
+        ok = passes(case, rows) and ("items" not in case or [len(i) for i in item_lists] == [case["items"]]) \
+            and ("asks" not in case or len(result.get("asks", {})) == case["asks"])
         passed += ok
         unread = [i for i in review if i["status"] == "unrecognised"]
         placed = set(result["attachments"]) | set(result["ignored"]) | {p for f in result["found"] for p in f["pieces"]}
@@ -292,6 +296,8 @@ def main():
                 for i in listed:
                     print(f"     item {i['name']} | {i['quantity']} | {i['unit_price']} | {i['total']}"
                           + (" (worked out)" if i["worked_out"] else "") + (" DOESN'T ADD UP" if i["adds_up"] is False else ""))
+            for ask in result.get("asks", {}).values():
+                print(f"     asks: {ask['question']}  (pre-filled {ask['amount']}, {ask['spent_on']})")
             for why in result["ignored"].values():
                 print(f"     left out: {why}")
             for why in turned_down:

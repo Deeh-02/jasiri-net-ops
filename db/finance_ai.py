@@ -173,6 +173,17 @@ spent needs sums beyond a count (change given back, "5,000 less 500": "Was it KS
   (c) Neither (a greeting, money received, a refund, a failed or cancelled payment, a \
 payment still to be made, a note about the whole batch, noise): list it in "ignore" with a \
 short "why". A note about the whole batch still guides your choices.
+  (d) Something only the owner can settle: list it in "ask" with a short, friendly \
+"question" and, to pre-fill their answer, "amount_text" and "date_text" quoted as for \
+found (or null). This screen is for money going out, so money coming in that the owner \
+pasted here (a transfer from their bank, a withdrawal, cash from someone) usually means \
+they spent it: ask what they paid with it ("You received KSh 5,000 from KCB on 27 Nov: \
+what did you pay with it?"), unless it is plainly a customer paying them (ignore that). \
+Ask too when a line clearly matters but you can't tell what it is. Ask only what you \
+can't work out.
+A piece may carry "owner_said": the owner's own answer about it. It outranks everything \
+else: use it to put the piece in found (its amount and day may be in the answer) or \
+ignore, and don't ask about it again.
 A payment message the app couldn't read that shows a transaction cost: the cost is its \
 own expense (category for M-Pesa or bank charges), as the app does for messages it reads. \
 Cash withdrawn at an agent or ATM is not an expense itself (the money just became cash), \
@@ -180,7 +191,7 @@ only its cost is, unless the words say what the cash paid for. Words that repeat
 the app already read ("paid John 6k for the routers" under John's message) are detail \
 for it (attach), not a second expense. Something clearly personal (school fees, \
 groceries for home) is not a business expense: ignore it and say so.
-Every piece goes in exactly one of attach, found (via its pieces) or ignore.
+Every piece goes in exactly one of attach, found (via its pieces), ignore or ask.
 
 Reply shape:
 {"payees": [{"id": "p1", "category": "...", "kind": "operating", "description": "...", \
@@ -191,6 +202,7 @@ Reply shape:
 "method": "cash", "payee": "Derrick", "description": "Motorbike fuel", "category": "...", \
 "kind": "operating", "items": [], "question": null}],
  "attach": [{"piece": "f2", "to": "p1"}],
+ "ask": [{"piece": "f4", "question": "...", "amount_text": "Ksh5,000.00", "date_text": "27/11/26"}],
  "ignore": [{"piece": "f3", "why": "..."}]}"""
 
 
@@ -220,9 +232,11 @@ def reply_schema(category_names):
                    "kind": one_of_or_null(("operating", "capital")), "items": items, "question": text_or_null})
     attach = shape({"piece": {"type": "string"}, "to": {"type": "string"}})
     ignore = shape({"piece": {"type": "string"}, "why": {"type": "string"}})
+    ask = shape({"piece": {"type": "string"}, "question": {"type": "string"}, "amount_text": text_or_null,
+                 "date_text": text_or_null})
     return shape({"payees": {"type": "array", "items": payee}, "titles": {"type": "array", "items": title},
                   "found": {"type": "array", "items": found}, "attach": {"type": "array", "items": attach},
-                  "ignore": {"type": "array", "items": ignore}})
+                  "ignore": {"type": "array", "items": ignore}, "ask": {"type": "array", "items": ask}})
 
 
 # Review statuses the AI is asked about: a category and title for payments
@@ -357,23 +371,25 @@ def _title_requests(review, history, categories):
     return requests
 
 
-def build_request(review, note, categories, history=None, examples=None, what_for=None, only=None):
+def build_request(review, note, categories, history=None, examples=None, what_for=None, only=None, answers=None):
     """(payload sent to the AI, id -> group key / item key). Payees are the
     'needs_category' review groups; pieces are everything the app couldn't
     read (finance_messages.read_paste in "ai" mode leaves them all to it).
     history and examples come from finance_expenses.ai_context. With `only`
     (a group key), just that one group is asked about again, after the owner
-    typed what it was for on its card."""
+    typed what it was for on its card. With `answers` ({piece key: what the
+    owner said}), just those pieces are asked about again, each with the
+    owner's answer ("owner_said")."""
     payees, ids = [], {}
     groups = _payee_groups(review, history or {}, what_for or {})
-    if only is not None:
+    if only is not None or answers:
         groups = {key: group for key, group in groups.items() if key == only}
     for n, (group_key, group) in enumerate(list(groups.items())[:MAX_PAYEES_PER_CALL], start=1):
         ids[f"p{n}"] = group_key
         payees.append(dict(group, id=f"p{n}", total=str(group["total"])))
 
     titles = []
-    if only is None:
+    if only is None and not answers:
         for n, (item_key, entry) in enumerate(_title_requests(review, history or {}, categories).items(), start=1):
             ids[f"t{n}"] = item_key
             titles.append(dict(entry, id=f"t{n}", total=str(entry["total"])))
@@ -385,12 +401,14 @@ def build_request(review, note, categories, history=None, examples=None, what_fo
     for item in review:
         if item["status"] in _ASKED_ABOUT:
             last_payment = id_of.get(item.get("group_key") if item["status"] == "needs_category" else item["key"])
-        elif is_piece(item) and only is None:
+        elif is_piece(item) and only is None and (not answers or item["key"] in answers):
             unread.append(item)
             above[item["key"]] = last_payment
     for n, item in enumerate(unread[:MAX_PIECES_PER_CALL], start=1):
         ids[f"f{n}"] = item["key"]
         pieces.append({"id": f"f{n}", "text": scrub(item["source_message"])[:600], "comes_after": above[item["key"]]})
+        if answers and answers.get(item["key"]):
+            pieces[-1]["owner_said"] = scrub(answers[item["key"]])[:300]
     # The lines right under a payment, on the payment itself too: they are
     # usually what it was for, and the title is written from them.
     by_id = {entry["id"]: entry for entry in payees + titles}
@@ -531,6 +549,13 @@ def parse_reply(content, ids, categories):
     for entry in reply.get("ignore") or []:
         if isinstance(entry, dict) and piece_keys([entry.get("piece")]):
             ignored[piece_keys([entry.get("piece")])[0]] = _short_text(entry.get("why"), 160)
+    asks = {}
+    for entry in reply.get("ask") or []:
+        piece = piece_keys([entry.get("piece")]) if isinstance(entry, dict) else []
+        question = _short_text(entry.get("question"), 200) if piece else None
+        if question and piece[0] not in attachments and piece[0] not in ignored:
+            asks[piece[0]] = {"question": question, "amount_text": _short_text(entry.get("amount_text"), 40),
+                              "date_text": _short_text(entry.get("date_text"), 60)}
 
     titles, title_payees, title_items = {}, {}, {}
     for entry in reply.get("titles") or []:
@@ -547,7 +572,7 @@ def parse_reply(content, ids, categories):
         if _raw_items(entry.get("items")):
             title_items[item_key] = _raw_items(entry.get("items"))
     return {"payees": payees, "titles": titles, "title_payees": title_payees, "title_items": title_items,
-            "found": found, "attachments": attachments, "ignored": ignored}
+            "found": found, "attachments": attachments, "ignored": ignored, "asks": asks}
 
 
 # ---- Checking what the AI found against the owner's own words ----
@@ -955,18 +980,34 @@ def apply_found(review, choices, today, default_day):
     """On save: each expense the AI found, and the user kept (choice key
     'found-…' carrying 'found': its pieces and quotes), is checked again
     against the pasted text and added to the review as a payment to save.
-    Returns the new review list and any problems by key."""
+    A code is saved once (expenses.reference is unique): when one message
+    paid for several expenses ("3,000 salary and 2,000 fuel", money from
+    the bank spent two ways), or carries a code a payment the app read
+    already has, the later ones are saved as CODE-2, CODE-3 (as a fee is
+    CODE-FEE), so none is lost and pasting the message again still finds
+    them all saved. Returns the new review list and any problems by key."""
     updated, problems = list(review), {}
+    taken = {i["reference"] for i in review if i.get("reference")}
     for key, choice in choices.items():
         found = choice.get("found")
         if not key.startswith("found-") or not found:
             continue
-        text = pieces_text(review, found.get("pieces") or [], found.get("answer"))
+        # The owner's words: their answer to the AI's question ("said") and
+        # an amount typed in answer to "How much?" ("answer").
+        said = "\n".join(t for t in (found.get("said"), found.get("answer")) if t and t.strip())
+        text = pieces_text(review, found.get("pieces") or [], said)
         draft, why = (None, "Those lines aren't in the paste.") if text is None else \
             verify_found(found, text, today, default_day)
         if draft is None:
             problems[key] = why
             continue
+        code = draft["reference"]
+        if code:
+            n = 2 if code in taken else None
+            while n and f"{code}-{n}" in taken:
+                n += 1
+            draft["reference"] = f"{code}-{n}" if n else code
+            taken.add(draft["reference"])
         updated.append(dict(draft, key=key, group_key=key))
     return updated, problems
 
@@ -1105,6 +1146,22 @@ def salvage_found(entry, text, today, default_day):
     return dict(entry, amount=None, spent_on=spent_on, reference=entry.get("code"), warnings=notes)
 
 
+def checked_asks(review, asks, today):
+    """{piece key: {question, amount, spent_on}}: the AI's questions, with
+    the amount and day it quoted for pre-filling the owner's answer, each
+    kept only if the app reads it in that piece."""
+    by_key = {item["key"]: item for item in review}
+    checked = {}
+    for key, ask in asks.items():
+        text = re.sub(r"\s+", " ", by_key[key]["source_message"]) if key in by_key else ""
+        amount_text, date_text = ask.get("amount_text") or "", ask.get("date_text") or ""
+        amount = read_amount(amount_text) if amount_text and _quoted(amount_text, text) else None
+        day = resolve_day(date_text, today) if date_text and date_text.lower() in text.lower() else None
+        checked[key] = {"question": ask["question"], "amount": amount if amount and amount > 0 else None,
+                        "spent_on": day if day and day <= today else None}
+    return checked
+
+
 def row_items(review, parsed):
     """{row key: {'quotes', 'checked'}} for payments the AI listed items for,
     each checked against the payment's text and the pieces it put with it.
@@ -1133,7 +1190,7 @@ def row_items(review, parsed):
 
 
 def suggest(review, note, categories, today, history=None, examples=None, what_for=None, only=None,
-            default_day=None):
+            default_day=None, answers=None):
     """One question for the whole paste (to Claude, or DeepSeek if Claude
     fails). Returns
       {'payees': ..., 'titles': ..., 'paid_to': {row key: name}, 'attachments': ..., 'ignored': ...,
@@ -1149,22 +1206,25 @@ def suggest(review, note, categories, today, history=None, examples=None, what_f
     with it; the page sends the quotes back on save, where they are checked
     again. Raises Unavailable."""
     default_day = default_day or today
-    payload, ids = build_request(review, note, categories, history, examples, what_for, only)
+    payload, ids = build_request(review, note, categories, history, examples, what_for, only, answers)
     if not has_work(payload):
-        return {"payees": {}, "titles": {}, "paid_to": {}, "items": {}, "found": [], "attachments": {}, "ignored": {},
+        return {"payees": {}, "titles": {}, "paid_to": {}, "items": {}, "asks": {}, "found": [], "attachments": {}, "ignored": {},
                 "source": None, "claude_failure": None}
     parsed, source, claude_failure = _ask(payload, ids, categories)
     found = []
     for entry in parsed["found"]:
-        text = pieces_text(review, entry["pieces"])
+        # What the owner said about these pieces is checked with them, and
+        # sent back with the expense so the save checks the same text.
+        said = "\n".join(answers[p] for p in entry["pieces"] if answers and answers.get(p)) or None
+        text = pieces_text(review, entry["pieces"], said)
         if text is None:
             continue
-        entry = salvage_found(entry, text, today, default_day)
+        entry = salvage_found(dict(entry, said=said), text, today, default_day)
         if entry is not None:
             found.append(dict(entry, items_checked=check_items(entry.get("items"), text),
                               key=f"found-{len(found) + 1}"))
     return {"payees": parsed["payees"], "titles": parsed["titles"],
             "paid_to": paid_to(review, history or {}, parsed), "found": found,
-            "items": row_items(review, parsed),
+            "items": row_items(review, parsed), "asks": checked_asks(review, parsed["asks"], today),
             "attachments": parsed["attachments"], "ignored": parsed["ignored"],
             "source": source, "claude_failure": claude_failure}
