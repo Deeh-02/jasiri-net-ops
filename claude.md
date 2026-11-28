@@ -47,7 +47,7 @@ network_health/        # Network Health, its own domain in one folder (router, s
                         # (docs/network-health-ingest-contract.md)
 router/               # RouterOS scripts — pasted by a HUMAN, never run by an agent; the
                         # CCR2116 ones are linted by tests/test_router_scripts.py
-tools/, docs/          # render_router_script.py; network-monitor-runbook.md
+tools/, docs/          # render_router_script.py, assistant_eval.py, finance_ai_eval.py; network-monitor-runbook.md
 db/                    # connection.py (shared) + one file per domain — EXCEPT inventory,
                         # which is one router (routers/inventory.py) over several files
                         # (inventory_locations.py, inventory_categories.py, inventory_items.py,

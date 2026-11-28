@@ -2286,13 +2286,41 @@ and every other line is a piece for the AI. The AI's reply sorts every piece
 into `found` (expenses told in words, with the pieces they came from and
 quotes for amount, day and code, or a `question` when the amount is missing),
 `attach` (detail for a payment) or `ignore` (with why). `verify_found` holds
-it to the owner's words: the amount quote must be in the pieces and is read by
-`read_amount` ("2k" = 2,000; a plain "2" never matches inside "2k"), a day
-quote must be in them and is read by `resolve_day` (today/yesterday/leo/jana/
-juzi, weekdays in English and Swahili, dates with or without a year), else
-the date box's day. The check runs in `suggest` (finds that fail are dropped)
-and again in `apply_found` on save; an answer the owner types to a question is
-added to the text it is checked against. If /suggest fails, the page re-reads
+it to the owner's words. The amount quote must be in the pieces, and is read
+by `read_amount`:
+- numbers with marks: "2k", "500 bob", "2,000/-", "2 thao";
+- amounts in words: "ngiri mbili", "elfu mbili mia tano", "two thousand". The
+  thousands count is one word only, so "elfu kumi na tano" is asked, not
+  guessed.
+
+A plain "2" never matches inside "2k" or "1,500", but a comma after a number
+is punctuation. A `count_text` ("3 fundis 500 each") is multiplied by the
+app, and only when words like each, per, @, kila or "x" say so; otherwise
+the amount is the total. A day quote must be in the pieces, and is read by
+`resolve_day`:
+- relative days: today/yesterday/leo/jana/juzi, with a time of day or not;
+- weekdays in English and Swahili, and "last week Tuesday";
+- "the 20th", "tarehe 18", "Nov 21", and dates with or without a year.
+
+With no day quoted, the date box's day is used. In `suggest`,
+`salvage_found` never drops a find without a word:
+- an amount it can't check becomes the AI's "How much?" question;
+- a day it can't read counts on the date box's day, with a warning;
+- a code that isn't in the paste is left off.
+
+The check runs again in `apply_found` on save, and an answer the owner types
+to a question is added to the text it is checked against. Typed lines saying
+"reversed" or "received" reach the AI. `read_message` treats a line as a
+reversal or money in only when it carries a transaction code.
+
+**`tools/finance_ai_eval.py`**: 40 tricky pastes run through the real
+`_review` and `suggest`: amounts, days, lists and splits, messages next to
+words, and things that aren't expenses. Each case states the rows the review
+should show. Before the 2026-11-29 changes, 15 of the first 28 passed. After
+them, all 40 pass on Claude, and on DeepSeek alone (`--deepseek`). It sends
+the real history and examples, as the page does. A run costs about US$1 on
+Claude. Run it before and after any change to the prompt, the checks or how
+a paste is split. If /suggest fails, the page re-reads
 the same text in "manual" mode: lines under a payment become its details,
 other lines with no code or date are read as cash lines, and the banner says
 why.
