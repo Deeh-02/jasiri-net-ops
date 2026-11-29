@@ -28,8 +28,12 @@
     --warn: #f5a623;
     --danger: #ef5b5b;
     --info: #4fa8ff;
-    --row-alt: #161b18;          /* #141414 cards with a whisper of the green */
-    --row-hover: #1a221e;
+    /* Tables (owner's call, 2026-11-29): under the head, rows take turns
+       deep black and the head's own shade; hover is a faint green. */
+    --table-bg: #000000;
+    --table-head: #0a0a0a;
+    --row-alt: #0a0a0a;
+    --row-hover: #0f1813;
     --rule-soft: rgba(255, 255, 255, 0.06);
     --dot: #131518;              /* the page's dot grid */
     --glass: rgba(0, 0, 0, 0.8);
@@ -62,6 +66,8 @@
     --warn: #a55f00;
     --danger: #d03a3a;
     --info: #1c6ccf;
+    --table-bg: #ffffff;
+    --table-head: #f3f4f6;
     --row-alt: #fafbfc;
     --row-hover: #eef5f2;
     --rule-soft: rgba(15, 23, 42, 0.07);
@@ -1374,8 +1380,8 @@ button.summary-item:active:not(:disabled) { transform: scale(0.98); }
         box-shadow: 1px 0 0 var(--border);
     }
 
-    .table-compact td:first-child { background: var(--surface); }
-    .table-compact thead th:first-child { background: var(--surface-2); }
+    .table-compact td:first-child { background: var(--table-bg); }
+    .table-compact thead th:first-child { background: var(--table-head); }
     .table-compact tbody tr:nth-child(even) td:first-child { background: var(--row-alt); }
     .table-compact tbody tr:hover td:first-child { background: var(--row-hover); }
 
@@ -1434,7 +1440,7 @@ button.summary-item:active:not(:disabled) { transform: scale(0.98); }
     }
 
     /* Must be opaque, or the columns/rows scrolling underneath show through. */
-    td.col-frozen { background: var(--surface); }
+    td.col-frozen { background: var(--table-bg); }
 
     /* The corner cell is sticky on both axes (thead th's top:0 AND
        col-frozen's left:0) — it has to outrank plain header cells (which
@@ -1461,7 +1467,7 @@ button.summary-item:active:not(:disabled) { transform: scale(0.98); }
 table {
     width: 100%;
     border-collapse: collapse;
-    background: var(--surface);
+    background: var(--table-bg);
     border: 1px solid var(--border);
     border-radius: var(--radius);
     overflow: visible;
@@ -1476,7 +1482,7 @@ th {
     text-transform: uppercase;
     letter-spacing: 0.06em;
     color: var(--text-dim);
-    background: var(--surface-2);
+    background: var(--table-head);
     padding: 12px 16px;
     border-bottom: 1px solid var(--rule-soft);
     white-space: nowrap;
@@ -2796,6 +2802,3 @@ button[aria-busy="true"]::after {
     background: #0f1011;
     box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.8), 0 1px 0 rgba(255, 255, 255, 0.05);
 }
-/* Table heads like the light theme's: a shade near the page, so the rows
-   below (card colour) stand out from it, instead of a lighter grey head. */
-:root:not([data-theme="light"]) :is(th, .table-compact thead th:first-child) { background: #0a0a0a; }

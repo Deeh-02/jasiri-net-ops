@@ -260,7 +260,7 @@
 /* It glides after the pointer and across when it changes sides, rather than
    jumping (showTip skips the glide on the first show, so it doesn't fly in
    from wherever it was last). */
-.home-tip { transition: transform 0.18s var(--ease); }
+.home-tip { transition: transform 0.32s cubic-bezier(0.22, 1, 0.36, 1); }   /* eases out long and soft */
 .home-tip.home-tip-jump { transition: none; }
 :root[data-motion="off"] .home-tip { transition: none; }
 @media (prefers-reduced-motion: reduce) { .home-tip { transition: none; } }
