@@ -1530,7 +1530,7 @@ th[aria-sort="descending"], th[aria-sort="ascending"] { color: var(--text); }
 /* ---- Table panel: a table inside .table-scroll sits in one rounded
    surface; the table itself drops its own frame. ---- */
 .table-scroll {
-    background: var(--surface);
+    background: var(--table-bg);     /* the rows' own colour, so a panelled table alternates like a bare one */
     border: 1px solid var(--border);
     border-radius: var(--radius);
 }
