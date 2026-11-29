@@ -209,7 +209,9 @@ function showTip(html, e) {
     const el = $("home-tip"), view = $("view-home").getBoundingClientRect();
     const card = e.target.closest?.(".home-card")?.getBoundingClientRect() || view;
     el.innerHTML = html;
+    const appearing = el.hidden;
     el.hidden = false;
+    el.classList.toggle("home-tip-jump", appearing);   // first show: straight to the pointer, then glide from there
     const w = el.offsetWidth, h = el.offsetHeight, gap = 14, pad = 6;
     let x = e.clientX + gap;
     if (x + w > card.right - pad) x = e.clientX - gap - w;
@@ -217,6 +219,7 @@ function showTip(html, e) {
     const above = e.clientY - h - 12;                          // under the top bar there's no room: go below the pointer
     const top = (above < 76 ? e.clientY + 18 : above) - view.top;
     el.style.transform = `translate(${Math.max(4, x - view.left)}px, ${top}px)`;
+    if (appearing) { void el.offsetWidth; el.classList.remove("home-tip-jump"); }
 }
 function hideTip() { $("home-tip").hidden = true; }
 
