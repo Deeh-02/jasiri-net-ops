@@ -2796,6 +2796,20 @@ button[aria-busy="true"]::after {
         radial-gradient(1400px 380px at 62% 73px, color-mix(in srgb, var(--accent) 7%, transparent), transparent 70%),
         radial-gradient(var(--dot) 1px, transparent 1px);
 }
+/* Green buttons raised like in light: on the bright green a white-mixed
+   top barely shows and a black shadow vanishes on a black page, so here the
+   fill runs lighter-to-deeper green, with a darker rim and lit top edge, a
+   shaded bottom edge, and a soft green glow underneath. */
+:root:not([data-theme="light"]) .btn-primary {
+    background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 80%, white), color-mix(in srgb, var(--accent) 78%, black));
+    border-color: color-mix(in srgb, var(--accent) 55%, black);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45), inset 0 -2px 0 rgba(0, 0, 0, 0.18),
+                0 2px 4px rgba(0, 0, 0, 0.9), 0 8px 20px -8px color-mix(in srgb, var(--accent) 55%, transparent);
+}
+:root:not([data-theme="light"]) .btn-primary:hover:not(:disabled) {
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45), inset 0 -2px 0 rgba(0, 0, 0, 0.18),
+                0 2px 4px rgba(0, 0, 0, 0.9), 0 10px 26px -8px color-mix(in srgb, var(--accent) 70%, transparent);
+}
 /* Search, theme and bell: a fill a step off black, pressed in (dark inner
    top edge, faint light lip below) so they read as engraved in the bar. */
 :root:not([data-theme="light"]) :is(.topbar-search, .topbar-icon-btn) {
