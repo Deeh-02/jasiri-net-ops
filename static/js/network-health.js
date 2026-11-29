@@ -506,18 +506,16 @@ function addHover(box, root, spec, g) {
         line.setAttribute("x1", g.x(at)); line.setAttribute("x2", g.x(at)); line.setAttribute("visibility", "visible");
         tip.replaceChildren(el("div", "nh-tip-time", when(new Date(at).toISOString())), ...rows);
         tip.hidden = false;
-        // On the side away from the pointer (or finger), so it never covers
-        // what you're reading. A phone has no room beside the finger: there
-        // it goes just above the chart (below, if the chart is at the top of the screen).
-        const gap = 14, tipW = tip.offsetWidth, tipH = tip.offsetHeight;
-        const beside = cssX > rect.width / 2 ? cssX - gap - tipW : cssX + gap;
-        if (beside >= 0 && beside + tipW <= rect.width) {
-            tip.style.left = `${beside}px`;
-            tip.style.top = "4px";
-        } else {
-            tip.style.left = `${Math.max(0, Math.min(cssX - tipW / 2, rect.width - tipW))}px`;
-            tip.style.top = rect.top >= tipH + 8 ? `${-tipH - 6}px` : `${rect.height + 6}px`;
-        }
+        // Always beside the pointer (or finger), on the side away from it, so
+        // it never covers what you're reading. Where that side is narrow (a
+        // phone) the label narrows to fit: the names shorten, the values stay.
+        const gap = 14;
+        const toRight = cssX <= rect.width / 2;
+        const room = toRight ? rect.width - cssX - gap : cssX - gap;
+        tip.style.maxWidth = `${Math.max(Math.min(room, 270), 120)}px`;
+        const tipW = tip.offsetWidth;
+        const left = toRight ? cssX + gap : cssX - gap - tipW;
+        tip.style.left = `${Math.max(0, Math.min(left, rect.width - tipW))}px`;
     });
     root.addEventListener("pointerleave", () => { line.setAttribute("visibility", "hidden"); tip.hidden = true; });
 }
