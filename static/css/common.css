@@ -12,8 +12,8 @@
        lighter, so a card stands out by its fill and a soft shadow, not only
        by its outline. With pure black cards on a pure black page every card
        needed its grey border to show, and the page read as a grid of boxes. */
-    --bg: #111316;
-    --surface: #08090b;          /* cards, panels, the bars */
+    --bg: #000000;
+    --surface: #141414;          /* cards, panels, the bars */
     --surface-2: #181b1f;        /* inputs, insets, hover */
     --surface-3: #1f2227;
     --surface-hover: #15171b;
@@ -32,7 +32,7 @@
     --row-hover: #1a1d21;
     --rule-soft: rgba(255, 255, 255, 0.06);
     --dot: #131518;              /* the page's dot grid */
-    --glass: rgba(17, 19, 22, 0.8);
+    --glass: rgba(0, 0, 0, 0.8);
     --scrim: rgba(4, 5, 7, 0.7);
     --skel-1: #1a1d21;
     --skel-2: #23272c;
