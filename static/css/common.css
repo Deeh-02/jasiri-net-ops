@@ -2789,7 +2789,7 @@ button[aria-busy="true"]::after {
    way the light theme's tint sits at the top of the page. */
 :root:not([data-theme="light"]) body {
     background-image:
-        radial-gradient(1400px 380px at 62% 73px, color-mix(in srgb, var(--accent) 16%, transparent), transparent 70%),
+        radial-gradient(1400px 380px at 62% 73px, color-mix(in srgb, var(--accent) 7%, transparent), transparent 70%),
         radial-gradient(var(--dot) 1px, transparent 1px);
 }
 /* Search, theme and bell: a fill a step off black, pressed in (dark inner
