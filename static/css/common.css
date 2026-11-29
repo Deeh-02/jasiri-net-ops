@@ -476,7 +476,7 @@ button.summary-item:active:not(:disabled) { transform: scale(0.98); }
 }
 
 .sidebar {
-    width: 220px;
+    width: 228px;                    /* room for "Notifications" beside a "99+" count */
     flex-shrink: 0;
     background: var(--bg);           /* black in dark, like the page; light sets its own below */
     padding: 24px 16px;
@@ -856,13 +856,11 @@ button.summary-item:active:not(:disabled) { transform: scale(0.98); }
 .nav-section .nav-link.sub.active .nav-icon { color: var(--accent); }
 .nav-link-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-/* Unread alerts: an amber bubble, like a notification count, not the green
-   "active movements" count on Batteries. */
-.nav-badge-alert {
-    background: color-mix(in srgb, var(--warn) 16%, transparent);
-    color: var(--warn);
-    font-family: 'JetBrains Mono', monospace;
-}
+/* Unread alerts: the same green bubble as every other count (owner's call,
+   2026-11-29; it was amber), squeezed a little so "Notifications" fits
+   beside "99+" without being cut short. */
+.nav-badge-alert { padding: 0 4px; letter-spacing: -0.02em; }
+.nav-link.sub:has(.nav-badge-alert:not([hidden])) { gap: 9px; padding-right: 4px; }
 
 @media (max-width: 760px) {
     .nav-heading.nav-section-title { padding: 8px 4px 10px 10px; font-size: 12px; }
@@ -2798,3 +2796,6 @@ button[aria-busy="true"]::after {
     background: #0f1011;
     box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.8), 0 1px 0 rgba(255, 255, 255, 0.05);
 }
+/* Table heads like the light theme's: a shade near the page, so the rows
+   below (card colour) stand out from it, instead of a lighter grey head. */
+:root:not([data-theme="light"]) :is(th, .table-compact thead th:first-child) { background: #0a0a0a; }
