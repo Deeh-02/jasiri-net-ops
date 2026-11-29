@@ -28,8 +28,8 @@
     --warn: #f5a623;
     --danger: #ef5b5b;
     --info: #4fa8ff;
-    --row-alt: #14161a;
-    --row-hover: #1a1d21;
+    --row-alt: #161b18;          /* #141414 cards with a whisper of the green */
+    --row-hover: #1a221e;
     --rule-soft: rgba(255, 255, 255, 0.06);
     --dot: #131518;              /* the page's dot grid */
     --glass: rgba(0, 0, 0, 0.8);
