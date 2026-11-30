@@ -10,6 +10,15 @@ and in `phase.md`'s own per-phase writeups.
 Its own branch from `main` (owner's call, 2026-11-21); deployed by merging into
 `phase-7-finance`, which production runs.
 
+### Network Health: a silent area says whether its router is still online (2026-11-30)
+- **Area gone silent** now looks up the area's site router (its PPPoE login on any router OPS
+  hears from). Still online: "...has gone silent but its router is still online: Wi-Fi/APs down
+  or traffic moved VLAN". Offline: "...and its router is offline: possible power or fibre cut at
+  the site". No login known: the old wording. It changes only the words, never when it fires.
+- Why: Njeri House and Catholic Road were texted as a "possible power or fibre cut" while their
+  fibre boxes and routers were up (Catholic Road's traffic left VLAN 30 when its ONU restarted on
+  28 Nov). An open incident picks up the new wording on its next reading; no migration.
+
 ### Network Health: Inside links by cable, both ends (2026-11-23)
 - The **Inside links** table is now **one row per physical cable** with both ends, because a
   port can only count errors on frames it *receives*: damage on the way A → B shows only at B.

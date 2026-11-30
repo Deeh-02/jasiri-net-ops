@@ -37,7 +37,9 @@ LONG_FACTS = {
     "BOX_BIG_LOSS": [{"dev": "x" * 40, "label": "x" * 80, "loss": 100, "probe": "gw-big", "minutes": 30},
                      {"dev": "x" * 40, "label": "x" * 80, "loss": 100, "probe": "fra-big", "minutes": 30}],
     "BOX_SLOW": [{"dev": "x" * 40, "label": "x" * 80, "mbps": 99999, "plan": 99999}],
-    "AREA_SILENT": [{"area": "x" * 80, "vlan": 9999, "mbps": 0, "usual": 99999}],
+    "AREA_SILENT": [{"area": "x" * 80, "vlan": 9999, "mbps": 0, "usual": 99999},
+                    {"area": "x" * 80, "vlan": 9999, "mbps": 0, "usual": 99999, "router_online": True},
+                    {"area": "x" * 80, "vlan": 9999, "mbps": 0, "usual": 99999, "router_online": False}],
     "LANLINK_DOWN": [{"label": "x" * 80, "count": 99999}],
     "LANLINK_DAMAGE": [{"label": "x" * 80, "count": 9_999_999}],
     "LANLINK_DROPS": [{"label": "x" * 80, "count": 9_999_999}],
@@ -115,6 +117,12 @@ class OneSegment(unittest.TestCase):
         self.assertEqual(messages.fire_message("ccr2004", "AREA_SILENT", {"area": "Njeri House"}, SINCE),
                          "JNET ALERT CCR2004: Area Njeri House has gone silent: possible power or fibre cut at the "
                          "site. Since 23:40")
+        self.assertEqual(messages.fire_message("ccr2004", "AREA_SILENT", {"area": "Njeri House", "router_online": True}, SINCE),
+                         "JNET ALERT CCR2004: Area Njeri House has gone silent but its router is still online: "
+                         "Wi-Fi/APs down or traffic moved VLAN. Since 23:40")
+        self.assertEqual(messages.fire_message("ccr2004", "AREA_SILENT", {"area": "Phase 3", "router_online": False}, SINCE),
+                         "JNET ALERT CCR2004: Area Phase 3 has gone silent and its router is offline: possible power "
+                         "or fibre cut at the site. Since 23:40")
         self.assertEqual(messages.fire_message("crs326", "LANLINK_DOWN", {"label": "CRS326 → CCR2116"}, SINCE),
                          "JNET ALERT CRS326: Link CRS326 to CCR2116 went down. Since 23:40")
         self.assertEqual(messages.clear_message("crs326", "LANLINK_DOWN", "crs326 sfp-sfpplus1", 5),

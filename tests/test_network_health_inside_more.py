@@ -59,6 +59,16 @@ class AreaSilent(unittest.TestCase):
     def test_traffic_back_clears(self):
         self.assertEqual(run([self.check(0.01), self.check(0.0, 5), self.check(3.2, 10)]), [None, "fire", "clear"])
 
+    def test_the_routers_login_rides_along_and_never_changes_the_verdict(self):
+        step = {"ts": T0, "down_mbps": 0.0}
+        online = rules.check_area_silent(5, "Njeri House", step, 12.0, self.FIRST_SEEN, router_online=True)
+        offline = rules.check_area_silent(5, "Njeri House", step, 12.0, self.FIRST_SEEN, router_online=False)
+        unknown = rules.check_area_silent(5, "Njeri House", step, 12.0, self.FIRST_SEEN)
+        self.assertTrue(online["facts"]["router_online"])
+        self.assertFalse(offline["facts"]["router_online"])
+        self.assertNotIn("router_online", unknown["facts"])
+        self.assertEqual({online["verdict"], offline["verdict"], unknown["verdict"]}, {True})
+
     def test_an_always_quiet_vlan_never_fires(self):
         self.assertFalse(self.check(0.0, usual=0.8)["verdict"])
         self.assertFalse(self.check(0.0, usual=None)["verdict"])

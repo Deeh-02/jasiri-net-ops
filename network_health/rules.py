@@ -394,11 +394,14 @@ def check_box_slow(speed):
                              "fra": speed.get("fra_mbps")})
 
 
-def check_area_silent(vlan, name, step, usual_mbps, first_seen):
+def check_area_silent(vlan, name, step, usual_mbps, first_seen, router_online=None):
     """One VLAN's 5-minute download rate. Judged only 07:00-23:00 EAT, only
     for a VLAN with AREA_HISTORY_DAYS of readings, never for VLAN 99 (the
     CCR2004's total, not an area). A VLAN whose median at this hour over the
-    last week is AREA_USUAL_MBPS or less is always quiet: never silent."""
+    last week is AREA_USUAL_MBPS or less is always quiet: never silent.
+    router_online: whether the area's site router is logged in over PPPoE
+    right now (None: no login known). It only changes the words: a silent
+    area whose router is still online is not a power or fibre cut."""
     subject = f"{name} (VLAN {vlan})"
     rate = step.get("down_mbps")
     hour = eat_hour(step["ts"])
@@ -407,6 +410,8 @@ def check_area_silent(vlan, name, step, usual_mbps, first_seen):
     if vlan == config.AREA_TOTAL_VLAN or rate is None or not in_hours or not has_history:
         return make_check("ccr2004", "AREA_SILENT", None, subject=subject)
     facts = {"area": name, "vlan": vlan, "mbps": rate, "usual": usual_mbps}
+    if router_online is not None:
+        facts["router_online"] = router_online
     if usual_mbps is None or usual_mbps <= config.AREA_USUAL_MBPS:
         return make_check("ccr2004", "AREA_SILENT", False, value=rate, subject=subject, facts=facts)
     return make_check("ccr2004", "AREA_SILENT", rate < config.AREA_SILENT_MBPS, value=rate, subject=subject,

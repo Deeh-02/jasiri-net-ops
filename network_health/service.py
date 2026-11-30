@@ -308,13 +308,22 @@ class Evaluation:
         steps = inside.area_rates(store.area_readings(self.cur, first - timedelta(hours=1), last))
         medians, first_seen = store.area_baselines(self.cur, first - timedelta(days=config.BASELINE_DAYS), first)
         names = store.area_names(self.cur)
+        logins = store.area_logins(self.cur)
         for step in steps:
             if (step["ts"], step["vlan"]) not in new:
                 continue
             vlan = step["vlan"]
             usual = medians.get(vlan, {}).get(rules.eat_hour(step["ts"]))
-            check = rules.check_area_silent(vlan, inside.area_name(vlan, names), step, usual, first_seen.get(vlan))
+            check = rules.check_area_silent(vlan, inside.area_name(vlan, names), step, usual, first_seen.get(vlan),
+                                            self.router_online(logins.get(vlan)))
             self.apply(check, step["ts"])
+
+    def router_online(self, login):
+        """Whether a site's PPPoE login is up on any router OPS hears from:
+        True / False, or None when there is no login or no router has ever
+        reported it."""
+        rows = [by_name[login] for by_name in self.sessions().values() if login and login in by_name]
+        return any(row["present"] for row in rows) if rows else None
 
     def judge_lanlinks(self, records):
         """Each new inside-port reading against that port's previous one."""
