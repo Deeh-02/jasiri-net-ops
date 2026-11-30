@@ -218,6 +218,61 @@
     border-color: var(--accent);
 }
 
+/* A list row opens its card. */
+.fin-exp-row { cursor: pointer; }
+.fin-exp-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+/* The expense card: what was paid, and everything the list leaves out
+   (code, tax, segment, items, who added it, the original message). */
+.fin-exp-view-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+    margin-bottom: 14px;
+}
+.fin-exp-view-head h3 { margin: 0 0 4px; overflow-wrap: anywhere; }
+.fin-exp-view-head .fin-exp-modal-what { margin: 0; }
+.fin-exp-view-amount {
+    font-family: 'Space Grotesk', sans-serif;
+    font-size: 22px;
+    font-weight: 600;
+    white-space: nowrap;
+    color: var(--text);
+}
+.fin-exp-view-void {
+    border-left: 3px solid var(--danger, var(--warn));
+    padding: 4px 0 4px 10px;
+    margin-bottom: 12px;
+    font-size: 13px;
+    color: var(--text-dim);
+}
+.fin-exp-view-facts {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px 16px;
+    margin: 0 0 14px;
+    padding: 12px 14px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--surface-2);
+}
+.fin-exp-view-facts dt {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 10.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--text-dim);
+    margin-bottom: 2px;
+}
+.fin-exp-view-facts dd {
+    margin: 0;
+    font-size: 13.5px;
+    color: var(--text);
+    overflow-wrap: anywhere;
+}
+.fin-exp-view .fin-exp-source { margin-bottom: 14px; }
+
 /* Edit / void dialogs */
 /* The edit form is taller than a laptop screen: the box scrolls inside the
    screen, as .fin-ast-modal does, so Original message and Save stay reachable. */
@@ -478,14 +533,6 @@
     border-bottom: none;
 }
 
-.fin-exp-items-fold summary {
-    cursor: pointer;
-    width: fit-content;
-}
-
-.fin-exp-items-fold .fin-exp-items {
-    min-width: 320px;
-}
 
 .fin-exp-edit-items {
     margin-bottom: 12px;

@@ -1,3 +1,26 @@
+    <div class="modal-overlay" id="fin-exp-view-overlay" hidden>
+        <div class="modal-box fin-exp-modal fin-exp-view" role="dialog" aria-modal="true" aria-labelledby="fin-exp-view-title">
+            <div class="fin-exp-view-head">
+                <div>
+                    <h3 id="fin-exp-view-title"></h3>
+                    <p class="fin-exp-modal-what" id="fin-exp-view-when"></p>
+                </div>
+                <div class="fin-exp-view-amount" id="fin-exp-view-amount"></div>
+            </div>
+            <div class="fin-exp-view-void" id="fin-exp-view-void" hidden></div>
+            <dl class="fin-exp-view-facts" id="fin-exp-view-facts"></dl>
+            <div id="fin-exp-view-items" class="fin-exp-edit-items" hidden></div>
+            <details class="fin-exp-source">
+                <summary>Original message</summary>
+                <pre id="fin-exp-view-source"></pre>
+            </details>
+            <div class="modal-actions">
+                <button type="button" id="fin-exp-view-close" class="btn-secondary">Close</button>
+                <button type="button" id="fin-exp-view-edit" class="btn-primary" hidden>Edit</button>
+            </div>
+        </div>
+    </div>
+
     <div class="modal-overlay" id="fin-exp-edit-overlay" hidden>
         <div class="modal-box fin-exp-modal">
             <h3>Edit expense</h3>
@@ -130,13 +153,11 @@
                         <th>Category</th>
                         <th>Type</th>
                         <th>Method</th>
-                        <th>Code</th>
-                        <th class="num">Tax</th>
                         <th class="num">Amount</th>
                         <th id="fin-exp-manage-th" hidden>Manage</th>
                     </tr>
                 </thead>
-                <tbody id="fin-exp-rows" data-skeleton="9"></tbody>
+                <tbody id="fin-exp-rows" data-skeleton="7"></tbody>
             </table>
         </div>
     </section>

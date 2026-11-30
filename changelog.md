@@ -9,6 +9,11 @@ and in `phase.md`'s own per-phase writeups.
 
 Started 2026-11-15 at the owner's request, after Phase 6 was merged to `main`.
 
+### Finance Expenses: each expense opens as a card; Code and Tax leave the list (2026-11-30)
+
+- Clicking a row (or Enter on it) opens a card: title, amount, the day in words, then payee, category, type, segment, method, code, tax, who added it and when, the items it bought and the original message. Close, a click outside or Escape shuts it; Edit (for those who can manage expenses, not on a voided one) goes straight to the edit box.
+- The list drops its Code and Tax columns, and the items fold under a title becomes a plain "3 items" note: both now live in the card, so the list stays narrow. The pencil still opens Edit directly.
+
 ### Finance Expenses: Claude suggests categories, learning from your own choices (2026-11-28)
 - **AI suggestions are on (Claude first, DeepSeek as back-up).** Claude Sonnet 5.5 (high effort)
   suggests a category for every payment with no rule yet: businesses, people, bank transfers and

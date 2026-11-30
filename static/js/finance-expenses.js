@@ -18,6 +18,7 @@ import {
 
 const KIND_LABEL = { operating: "Operating", capital: "Capital" };
 const METHOD_LABEL = { mpesa: "M-Pesa", bank: "Bank", cash: "Cash" };
+const SEGMENT_LABEL = { pppoe: "PPPoE", hotspot: "Hotspot", shared: "Shared" };
 const NOT_SAVED_LABEL = {
     unrecognised: "Couldn't read",
     reversal: "Reversal: void the original expense instead",
@@ -184,7 +185,7 @@ function shownRows() {
 function renderRows() {
     const tbody = document.getElementById("fin-exp-rows");
     const canManage = can("finance", "manage_expenses");
-    const cols = canManage ? 10 : 9;
+    const cols = canManage ? 8 : 7;
     const rows = shownRows(), live = rows.filter(r => !r.voided_at);
     const narrowed = listFilter.category || listFilter.day;
     document.getElementById("fin-exp-filters").innerHTML =
@@ -199,18 +200,18 @@ function renderRows() {
                        "No expenses recorded for this month");
         return;
     }
+    // A row opens its card (code, tax, items, original message); the code
+    // and tax live there, not in the list, to keep the list narrow.
     tbody.innerHTML = rows.map(r => `
-        <tr class="${r.voided_at ? "fin-exp-voided" : ""}">
+        <tr class="fin-exp-row ${r.voided_at ? "fin-exp-voided" : ""}" data-view="${r.id}" tabindex="0">
             <td class="muted fin-exp-nowrap">${esc(dayLabel(r.spent_on))}</td>
             <td>${r.description ? esc(r.description) : `<span class="muted">—</span>`}
-                ${r.items?.length ? `<details class="fin-exp-items-fold"><summary class="cell-sub">${r.items.length} item${r.items.length === 1 ? "" : "s"}</summary>${itemsTableHtml(r.items, r.amount)}</details>` : ""}
+                ${r.items?.length ? `<div class="cell-sub">${r.items.length} item${r.items.length === 1 ? "" : "s"}</div>` : ""}
                 ${r.voided_at ? `<div class="cell-sub">Voided: ${esc(r.void_reason)}</div>` : ""}</td>
             <td class="muted">${esc(r.payee || "—")}</td>
             <td>${esc(r.category)}</td>
             <td class="muted">${esc(KIND_LABEL[r.kind] || r.kind)}</td>
             <td class="muted fin-exp-nowrap">${esc(METHOD_LABEL[r.method] || r.method || "—")}</td>
-            <td class="muted fin-exp-code">${esc(r.reference || "—")}</td>
-            <td class="num fin-exp-nowrap ${r.tax ? "" : "muted"}">${r.tax ? money(r.tax) : "—"}</td>
             <td class="num fin-exp-nowrap">${money(r.amount)}</td>
             ${canManage ? `<td>${r.voided_at ? "" : `<button type="button" class="fin-exp-edit-btn" data-edit="${r.id}" title="Edit or void" aria-label="Edit or void">${editIconSvg()}</button>`}</td>` : ""}
         </tr>`).join("");
@@ -245,6 +246,51 @@ function itemsTableHtml(items, paid) {
         <tr class="fin-exp-items-total"><td colspan="3">Items total</td><td class="num">${money(sum)}</td></tr>
         ${gap ? `<tr><td colspan="3" class="muted">Paid ${money(paid)}: ${money(Math.abs(gap))} ${gap < 0 ? "less" : "more"} than the items</td><td></td></tr>` : ""}` : "";
     return `<table class="fin-exp-items"><tbody>${rows}${foot}</tbody></table>`;
+}
+
+// One expense as a card: everything the list leaves out.
+let viewingExpense = null;
+
+function openView(id) {
+    const r = monthRows.find(row => row.id === id);
+    if (!r) return;
+    viewingExpense = r;
+    document.getElementById("fin-exp-view-title").textContent = r.description || r.payee || "Expense";
+    document.getElementById("fin-exp-view-when").textContent =
+        shortDay(r.spent_on, { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+    document.getElementById("fin-exp-view-amount").textContent = money(r.amount);
+    const voided = document.getElementById("fin-exp-view-void");
+    voided.hidden = !r.voided_at;
+    voided.textContent = r.voided_at ? `Voided: ${r.void_reason}` : "";
+    const added = r.created_at
+        ? new Date(r.created_at).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Africa/Nairobi" })
+        : "";
+    const facts = [
+        ["Payee", r.payee ? esc(r.payee) : null],
+        ["Category", esc(r.category)],
+        ["Type", esc(KIND_LABEL[r.kind] || r.kind)],
+        ["Segment", r.segment ? esc(SEGMENT_LABEL[r.segment] || r.segment) : null],
+        ["Method", esc(METHOD_LABEL[r.method] || r.method || "")],
+        ["Code", r.reference ? `<span class="fin-exp-code">${esc(r.reference)}</span>` : null],
+        ["Tax (VAT)", r.tax ? esc(money(r.tax)) : null],
+        ["Added", [r.created_by, added].filter(Boolean).map(esc).join(" · ") + (r.ai_suggested ? " · AI suggested" : "")],
+    ];
+    document.getElementById("fin-exp-view-facts").innerHTML = facts.map(([label, value]) =>
+        `<div><dt>${label}</dt><dd>${value || `<span class="muted">—</span>`}</dd></div>`).join("");
+    const items = document.getElementById("fin-exp-view-items");
+    items.hidden = !r.items?.length;
+    items.innerHTML = r.items?.length ? `<div class="fin-exp-label">Items</div>${itemsTableHtml(r.items, r.amount)}` : "";
+    document.getElementById("fin-exp-view-source").textContent = r.source_message || "Typed by hand.";
+    document.getElementById("fin-exp-view-edit").hidden = !can("finance", "manage_expenses") || !!r.voided_at;
+    document.getElementById("fin-exp-view-overlay").hidden = false;
+    document.getElementById("fin-exp-view-close").focus();
+}
+
+function closeView() {
+    document.getElementById("fin-exp-view-overlay").hidden = true;
+    const row = viewingExpense && document.querySelector(`#fin-exp-rows [data-view="${viewingExpense.id}"]`);
+    viewingExpense = null;
+    row?.focus();
 }
 
 function openEdit(id) {
@@ -1063,7 +1109,33 @@ export function initFinanceExpenses() {
     redrawOnResize("view-finance-expenses", () => drawDays());
     document.getElementById("fin-exp-rows").addEventListener("click", async (e) => {
         const button = e.target.closest("[data-edit]");
-        if (button && await loadCategories()) openEdit(Number(button.dataset.edit));
+        if (button) {
+            if (await loadCategories()) openEdit(Number(button.dataset.edit));
+            return;
+        }
+        const row = e.target.closest("[data-view]");
+        if (row && !window.getSelection()?.toString()) openView(Number(row.dataset.view));
+    });
+    document.getElementById("fin-exp-rows").addEventListener("keydown", (e) => {
+        if ((e.key === "Enter" || e.key === " ") && e.target.matches("[data-view]")) {
+            e.preventDefault();
+            openView(Number(e.target.dataset.view));
+        }
+    });
+
+    document.getElementById("fin-exp-view-close").addEventListener("click", closeView);
+    document.getElementById("fin-exp-view-overlay").addEventListener("click", (e) => {
+        if (e.target === e.currentTarget) closeView();
+    });
+    document.getElementById("fin-exp-view-overlay").addEventListener("keydown", (e) => {
+        if (e.key === "Escape") { e.stopPropagation(); closeView(); }
+    });
+    document.getElementById("fin-exp-view-edit").addEventListener("click", async () => {
+        const id = viewingExpense?.id;
+        if (!id || !await loadCategories()) return;
+        document.getElementById("fin-exp-view-overlay").hidden = true;
+        viewingExpense = null;
+        openEdit(id);
     });
 
     document.getElementById("fin-exp-edit-form").addEventListener("submit", saveEdit);
