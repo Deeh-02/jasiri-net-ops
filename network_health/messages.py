@@ -173,7 +173,15 @@ def problem_text(rule, facts):
         return (f"Customer line slow: {number(facts.get('mbps'))}Mbps of {number(facts.get('plan'))}Mbps plan "
                 f"at {gsm_name(facts.get('label') or facts.get('dev'), 20)}")
     if rule == "AREA_SILENT":
-        return f"Area {short(facts.get('area'), 30)} has gone silent: possible power or fibre cut at the site"
+        # The site router's PPPoE login, when known, tells a cut from a quiet
+        # area: still online means the line is up and the traffic isn't
+        # reaching the CCR2004 on this VLAN (Wi-Fi/APs, or moved VLAN).
+        area = short(facts.get('area'), 30)
+        if facts.get("router_online") is True:
+            return f"Area {area} has gone silent but its router is still online: Wi-Fi/APs down or traffic moved VLAN"
+        if facts.get("router_online") is False:
+            return f"Area {area} has gone silent and its router is offline: possible power or fibre cut at the site"
+        return f"Area {area} has gone silent: possible power or fibre cut at the site"
     if rule == "LANLINK_DOWN":
         return f"Link {gsm_label(facts.get('label'))} went down"
     if rule == "LANLINK_DAMAGE":

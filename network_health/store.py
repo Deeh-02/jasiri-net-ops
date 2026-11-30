@@ -256,6 +256,13 @@ def area_names(cur):
     return {int(vlan): name for vlan, name in cur.fetchall() if name}
 
 
+def area_logins(cur):
+    """{vlan: PPPoE username} of the site router on each area, from OPS's
+    site list. Read only."""
+    cur.execute("SELECT vlan_id, pppoe_username FROM monitored_sites WHERE vlan_id IS NOT NULL AND pppoe_username IS NOT NULL")
+    return {int(vlan): name for vlan, name in cur.fetchall() if name}
+
+
 def area_readings(cur, since, until):
     """`area` readings with since < ts <= until, oldest first: {ts, area}."""
     cur.execute("SELECT ts, area FROM nh_readings WHERE kind = 'area' AND area IS NOT NULL AND ts > %s AND ts <= %s "

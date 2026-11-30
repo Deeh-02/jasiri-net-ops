@@ -59,6 +59,7 @@ class FakeStore:
         return {5: {hour: 12.0 for hour in range(24)}}, {5: NOW - timedelta(days=3)}
 
     def area_names(self, cur): return {5: "Njeri House"}
+    def area_logins(self, cur): return dict(getattr(self, "logins", {}))
 
     def lanlink_readings(self, cur, since, until):
         return [{"ts": r["ts"], "lanlink": r["lanlink"]} for r in self.rows
@@ -266,6 +267,20 @@ class Flow(unittest.TestCase):
         self.assertEqual([m for _, m in sent],
                          ["JNET ALERT CCR2004: Area Njeri House has gone silent: possible power or fibre cut at the "
                           "site. Since 21:30"])
+
+    def test_a_silent_area_whose_router_is_still_online_says_so(self):
+        rows = [{"ts": NOW - timedelta(minutes=m), "kind": "area",
+                 "area": {"vlan": 5, "if": "v5", "down_bytes": b, "up_bytes": 0}}
+                for m, b in ((15, 0), (10, 37_500_000), (5, 37_500_000), (0, 37_500_000))]
+        for present, words in ((True, "but its router is still online: Wi-Fi/APs down or traffic moved VLAN"),
+                               (False, "and its router is offline: possible power or fibre cut at the site")):
+            fake = FakeStore(rows)
+            fake.logins = {5: "site-njeri"}
+            fake.sessions = {"ccr2116": {"site-njeri": {"present": present, "first_seen_at": NOW, "last_seen_at": NOW,
+                                                        "missing_since": None if present else NOW}}}
+            sent = self.evaluate(fake, rows)
+            self.assertEqual([m for _, m in sent],
+                             [f"JNET ALERT CCR2004: Area Njeri House has gone silent {words}. Since 21:30"])
 
     def test_an_inside_link_going_down_texts(self):
         rows = [{"ts": NOW - timedelta(minutes=m), "kind": "lanlink",
