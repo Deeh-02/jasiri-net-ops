@@ -10,6 +10,13 @@ and in `phase.md`'s own per-phase writeups.
 Its own branch from `main` (owner's call, 2026-11-21); deployed by merging into
 `phase-7-finance`, which production runs.
 
+### Network Health: areas' usual traffic worked out once an hour (2026-11-30)
+- The per-area "usual traffic at this hour" (a week's median, used by Area gone silent) is now
+  computed once per hour and reused, instead of on every 5-minute reading. That one query sorted
+  a week of readings on disk each time: ~9.3 GB of temporary files in three months, most of the
+  database's disk work, and the Supabase free tier warned its Disk IO budget was running out
+  (OPS stalled on 30 Nov). Same alerts, same thresholds; no migration.
+
 ### Network Health: a silent area says whether its router is still online (2026-11-30)
 - **Area gone silent** now looks up the area's site router (its PPPoE login on any router OPS
   hears from). Still online: "...has gone silent but its router is still online: Wi-Fi/APs down
