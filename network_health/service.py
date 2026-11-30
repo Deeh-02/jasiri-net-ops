@@ -31,6 +31,12 @@ _last_cleanup = 0.0
 # The last hour the light-degrading check ran for (each worker keeps its
 # own; the rule state's last-checked time stops a second worker repeating it).
 _light_checked_hour = None
+# The areas' usual traffic per hour (a week's median) and first readings,
+# worked out once per hour, not on every 5-minute reading: the query sorts a
+# week of readings and spilled ~4 MB to disk each time, ~9 GB in three months
+# on the free tier's small disk budget (2026-11-30). Keyed by the store too, so
+# a test's fake store never sees another's figures.
+_area_baselines = {"key": None, "value": None}
 
 
 # ---- Ingest ----
@@ -64,6 +70,17 @@ def evaluate(new_records=()):
         run.judge_access()
         to_send = run.finish()
     send_in_background(to_send)
+
+
+def hourly_area_baselines(cur, at):
+    """store.area_baselines over the BASELINE_DAYS before the start of at's
+    hour, worked out once per hour and reused until the hour changes."""
+    hour = at.replace(minute=0, second=0, microsecond=0)
+    key = (store, hour)
+    if _area_baselines["key"] != key:
+        _area_baselines["value"] = store.area_baselines(cur, hour - timedelta(days=config.BASELINE_DAYS), hour)
+        _area_baselines["key"] = key
+    return _area_baselines["value"]
 
 
 class Evaluation:
@@ -306,7 +323,7 @@ class Evaluation:
         first, last = records[0]["ts"], records[-1]["ts"]
         new = {(r["ts"], r["area"]["vlan"]) for r in records}
         steps = inside.area_rates(store.area_readings(self.cur, first - timedelta(hours=1), last))
-        medians, first_seen = store.area_baselines(self.cur, first - timedelta(days=config.BASELINE_DAYS), first)
+        medians, first_seen = hourly_area_baselines(self.cur, first)
         names = store.area_names(self.cur)
         logins = store.area_logins(self.cur)
         for step in steps:

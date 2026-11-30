@@ -282,6 +282,19 @@ class Flow(unittest.TestCase):
             self.assertEqual([m for _, m in sent],
                              [f"JNET ALERT CCR2004: Area Njeri House has gone silent {words}. Since 21:30"])
 
+    def test_area_baselines_are_worked_out_once_an_hour(self):
+        fake = FakeStore()
+        calls = []
+        real = fake.area_baselines
+        fake.area_baselines = lambda cur, since, until: calls.append((since, until)) or real(cur, since, until)
+        with mock.patch.object(service, "store", fake):
+            for minutes in (0, 5, 20, 55):
+                service.hourly_area_baselines(None, NOW.replace(minute=0) + timedelta(minutes=minutes))
+            service.hourly_area_baselines(None, NOW.replace(minute=0) + timedelta(minutes=65))
+        hour = NOW.replace(minute=0, second=0, microsecond=0)
+        self.assertEqual(calls, [(hour - timedelta(days=7), hour),
+                                 (hour + timedelta(hours=1) - timedelta(days=7), hour + timedelta(hours=1))])
+
     def test_an_inside_link_going_down_texts(self):
         rows = [{"ts": NOW - timedelta(minutes=m), "kind": "lanlink",
                  "lanlink": {"dev": "ccr2116", "port": "sfp-sfpplus4", "link_downs": d}} for m, d in ((5, 3), (0, 4))]
