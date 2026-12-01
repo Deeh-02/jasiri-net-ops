@@ -142,10 +142,12 @@ def parse_rate_mbps(text):
 
 def primary_interface(links):
     """The link the owner meant to use: the lowest route distance (Airtel at
-    distance 1 over Veenet at 2). Equal or missing distances: the first."""
+    distance 1 over Veenet at 2). Equal distances: the one whose route is
+    active (MPAPS and a dead Airtel both at 1, 2026-12-01), then the first."""
     if not links:
         return None
-    ranked = sorted(range(len(links)), key=lambda i: (links[i].get("distance") is None, links[i].get("distance") or 0, i))
+    ranked = sorted(range(len(links)), key=lambda i: (links[i].get("distance") is None, links[i].get("distance") or 0,
+                                                      not links[i].get("active"), i))
     return links[ranked[0]]["interface"]
 
 

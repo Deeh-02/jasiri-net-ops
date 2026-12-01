@@ -24,6 +24,7 @@ ALLOWED = [
     ("system", "clock", "get"),
     ("ip", "route", "find"), ("ip", "route", "get"), ("ip", "route", "print"),
     ("ip", "arp", "find"), ("ip", "arp", "get"), ("ip", "arp", "print"),
+    ("ip", "address", "find"), ("ip", "address", "get"),           # a standby route's port, from its own address
     ("ping",), ("tool", "fetch"),   # not flood-ping: the CCR2116 device-mode blocks it
 ]
 FORBIDDEN_VERBS = re.compile(
@@ -94,6 +95,16 @@ class AllowList(unittest.TestCase):
             self.assertNotIn(gone, text)
         self.assertIn("/ip route find where dst-address=0.0.0.0/0", text)
         self.assertIn("/interface vlan get", text)    # the port a VLAN rides on is the one measured
+
+    def test_the_active_route_claims_its_port_first(self):
+        # Two routes can leave by one port (MPAPS's VLAN on the port Veenet
+        # used); the port is reported once, so the active route must go first.
+        text = MONITOR_SCRIPTS[0].read_text()
+        self.assertIn(":local routeIds $activeIds", text)
+        self.assertIn("routing-table=main && !active] do={", text)
+        self.assertIn(":foreach r in=$routeIds do={", text)
+        self.assertLess(text.index("/ip address find"), text.index("/ip arp find where address=[:toip $gwAddr]]"))
+        self.assertIn('$st != "failed" && $st != "incomplete"', text)   # a failed ARP entry names no port
 
     def test_the_lint_itself_catches_writes(self):
         sample = ':local x 1\n:set x 2\n/ppp active remove [find]\n/system reboot\n# /user add (comment)\n:put "/file print"\n'
