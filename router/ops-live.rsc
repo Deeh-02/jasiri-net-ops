@@ -46,7 +46,8 @@
 # /tool flood-ping is blocked by device-mode, so the gateway check uses
 # /ping ... as-value (rtt_ms_avg arrives as a number such as 1.0). The active
 # route (Airtel) names its interface; the standby one (Veenet) did not, so the
-# gateway's ARP entry is the fallback. See the runbook's "Dry run" checklist.
+# router's own address on the gateway's network is the fallback, then the
+# gateway's ARP entry. See the runbook's "Dry run" checklist.
 
 # --- CONFIGURE (do not commit real values) ---------------------------------
 :local ingestUrl "https://YOUR-RENDER-APP.onrender.com/network/ingest"
@@ -193,7 +194,15 @@
     # The ACTIVE default route(s): found by the same filter, not a property, so
     # the answer doesn't depend on what `get` happens to call it.
     :local activeIds [/ip route find where dst-address=0.0.0.0/0 && !disabled && routing-table=main && active]
-    :foreach r in=[/ip route find where dst-address=0.0.0.0/0 && !disabled && routing-table=main] do={
+    # Active route(s) first. Two routes that leave by one port are reported
+    # once, by the first to reach it, and that must be the route carrying the
+    # traffic (2026-12-01: a dead Veenet route reached MPAPS's port first and
+    # hid it under Veenet's name).
+    :local routeIds $activeIds
+    :foreach r in=[/ip route find where dst-address=0.0.0.0/0 && !disabled && routing-table=main && !active] do={
+        :set routeIds ($routeIds, $r)
+    }
+    :foreach r in=$routeIds do={
         :global opsNmLinks
         :global opsNmSeen
         :global opsNmLinkN
@@ -218,16 +227,58 @@
             :if ([:len $egress] = 0 && [:len [/interface find where name=$gwAddr]] > 0) do={ :set egress $gwAddr }
             :set gwAddr ""
         }
-        # Last resort, seen on the CCR2116: a STANDBY route (Veenet) has no
-        # resolved next hop, so none of the above names its interface. The ARP
-        # entry for its gateway does; one ping fills it in if it has expired.
+        # A STANDBY route (Veenet on the CCR2116) has no resolved next hop, so
+        # none of the above names its interface. The router's own address on
+        # the gateway's network does: a point-to-point /32 whose network IS the
+        # gateway (Veenet: 102.204.89.182/32, network .183), or a subnet that
+        # holds it (MPAPS: .154/29 holds .153). Fixed config, so a standby
+        # route keeps its own port whatever the routing does.
+        # The subnet test (bit maths on addresses) sits in its own :onerror and
+        # answers through a global, like the ping: if this RouterOS build
+        # rejects it, only that test is lost, never the run.
+        :if ([:len $egress] = 0 && [:len $gwAddr] > 0) do={
+            :global opsNmEgress
+            :set opsNmEgress ""
+            :local gwIp [:toip $gwAddr]
+            :foreach a in=[/ip address find] do={
+                :global opsNmEgress
+                :if ([:len $opsNmEgress] = 0) do={
+                    :local ad [/ip address get $a]
+                    :local cidr [:tostr ($ad->"address")]
+                    :local slash [:find $cidr "/"]
+                    :local net ($ad->"network")
+                    :local iface [:tostr ($ad->"interface")]
+                    :if ([:typeof $slash] = "num" && [:typeof $net] = "ip") do={
+                        :local bits [:tonum [:pick $cidr ($slash + 1) [:len $cidr]]]
+                        :if ($net = $gwIp) do={ :set opsNmEgress $iface } else={
+                            :if ($bits > 0 && $bits < 32) do={
+                                :onerror me in={
+                                    :global opsNmEgress
+                                    :local mask (255.255.255.255 << (32 - $bits))
+                                    :if (($gwIp & $mask) = ($net & $mask)) do={ :set opsNmEgress $iface }
+                                } do={}
+                            }
+                        }
+                    }
+                }
+            }
+            :set egress $opsNmEgress
+        }
+        # Last resort: the gateway's ARP entry; one ping fills it in if it has
+        # expired. Only an entry that resolved counts: a "failed" or
+        # "incomplete" one only says where the router last asked, which can be
+        # another link's port (2026-12-01: Veenet's gateway, failed, on MPAPS).
         :if ([:len $egress] = 0 && [:len $gwAddr] > 0) do={
             :local found [/ip arp find where address=[:toip $gwAddr]]
             :if ([:len $found] = 0) do={
                 :onerror pe in={ /ping $gwAddr count=1 as-value } do={}
                 :set found [/ip arp find where address=[:toip $gwAddr]]
             }
-            :if ([:len $found] > 0) do={ :set egress [:tostr [/ip arp get [:pick $found 0] interface]] }
+            :foreach a in=$found do={
+                :local ar [/ip arp get $a]
+                :local st [:tostr ($ar->"status")]
+                :if ([:len $egress] = 0 && $st != "failed" && $st != "incomplete") do={ :set egress [:tostr ($ar->"interface")] }
+            }
         }
         # A VLAN rides on a physical port. Measure the port: it counts traffic
         # the switch chip forwarded in hardware, which the VLAN's own counters miss.

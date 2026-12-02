@@ -157,6 +157,13 @@ Started 2026-11-15 at the owner's request, after Phase 6 was merged to `main`.
   11 Sep to 9 Nov 2026 at the owner's request, and the "Derrick Weru → Power & solar" rule
   deleted. Both are in `finance_audit_log`. No migration.
 
+### Network page: each internet link keeps its own port and name (2026-12-01)
+
+After the switch from Airtel to MPAPS, MPAPS's traffic showed up as "veenet PRIMARY" and MPAPS itself was missing. MPAPS's VLAN 64 rides on sfp-sfpplus3, the port Veenet used. The router script reports a port once, for the first route that reaches it, and the dead Veenet route got there first through a *failed* ARP entry for its gateway on MPAPS-vlan64.
+
+- `router/ops-live.rsc`: the active route goes first, so the route carrying the traffic always claims its port. A standby route finds its port from the router's own address on the gateway's network (Veenet: `102.204.89.182/32`, network `.183`, on sfp-sfpplus2) before trying ARP, and an ARP entry that is `failed` or `incomplete` no longer counts. Two read-only commands were added to the allow-list (`/ip address find|get`). **The router needs the new script (dry run first, see the runbook).**
+- Ops: on equal route distance, the active route is the main link (MPAPS and a dead Airtel were both at distance 1, and the first one seen, Airtel, won).
+
 ### Network Health: areas' usual traffic worked out once an hour (2026-11-30)
 - The per-area "usual traffic at this hour" (a week's median, used by Area gone silent) is now
   computed once per hour and reused, instead of on every 5-minute reading. That one query sorted

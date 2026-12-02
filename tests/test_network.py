@@ -398,6 +398,15 @@ class Links(unittest.TestCase):
         self.assertEqual(logic.primary_interface([{"interface": "a"}, {"interface": "b"}]), "a")
         self.assertIsNone(logic.primary_interface([]))
 
+    def test_on_equal_distance_the_active_route_is_the_primary(self):
+        links = [{"interface": "sfp-sfpplus1", "distance": 1, "active": False},     # Airtel, down
+                 {"interface": "sfp-sfpplus3", "distance": 1, "active": True},      # MPAPS, carrying
+                 {"interface": "sfp-sfpplus2", "distance": 2, "active": False}]     # Veenet, standby
+        self.assertEqual(logic.primary_interface(links), "sfp-sfpplus3")
+        links[2]["active"] = True                                                    # a lower distance still wins
+        links[1]["distance"] = 3
+        self.assertEqual(logic.primary_interface(links), "sfp-sfpplus1")
+
     def test_capacity_starts_at_port_speed_and_an_admin_figure_sticks(self):
         self.assertEqual(logic.next_capacity(None, 1000.0), (1000.0, "auto"))
         self.assertEqual(logic.next_capacity({"capacity_mbps": 1000.0, "capacity_source": "auto"}, 10000.0),
