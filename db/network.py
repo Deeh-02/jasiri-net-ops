@@ -588,10 +588,11 @@ def pppoe(slug, now=None):
 
 
 def _primary_interface(cur, slug):
-    """The in-service link with the lowest route distance (ties: oldest)."""
+    """The in-service link with the lowest route distance (ties: the active
+    route, then the oldest), as logic.primary_interface picks it."""
     cur.execute(
         "SELECT interface FROM network_uplinks WHERE router = %s AND in_service "
-        "ORDER BY (reading->>'distance')::int NULLS LAST, first_seen_at, interface LIMIT 1", (slug,))
+        "ORDER BY (reading->>'distance')::int NULLS LAST, active IS NOT TRUE, first_seen_at, interface LIMIT 1", (slug,))
     row = cur.fetchone()
     return row[0] if row else None
 
