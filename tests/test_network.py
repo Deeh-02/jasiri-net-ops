@@ -110,6 +110,13 @@ class Ingest(unittest.TestCase):
         self.assertEqual(stored["system"]["temp_c"], 45)
         self.assertIsNone(stored["uplink"])
 
+    def test_the_routers_public_ip_is_stored_with_the_reading(self):
+        # Render's proxy puts the client first; private and junk entries are skipped.
+        self.post(live(), extra_headers={"x-forwarded-for": "10.0.0.5, 102.204.196.154, 10.1.2.3"})
+        self.assertEqual(self.record_live.call_args.args[1]["from_ip"], "102.204.196.154")
+        self.post(live(), extra_headers={"x-forwarded-for": "not-an-ip"})
+        self.assertIsNone(self.record_live.call_args.args[1]["from_ip"])
+
     def test_a_message_with_several_links_is_stored_as_sent(self):
         self.post(live_links())
         stored = self.record_live.call_args.args[1]

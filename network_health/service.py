@@ -18,7 +18,7 @@ import threading
 import time
 from datetime import datetime, timedelta, timezone
 
-from network_health import access, alerts, boxline, config, feed, inside, messages, routes, rules, store
+from network_health import access, alerts, boxline, config, feed, inside, messages, routes, rules, store, uplink
 
 log = logging.getLogger(__name__)
 
@@ -65,6 +65,7 @@ def evaluate(new_records=()):
     with store.transaction() as cur:
         store.lock_evaluation(cur)
         run = Evaluation(cur, now)
+        run.follow_uplink()
         run.judge_readings(new_records)
         run.judge_silence()
         run.judge_access()
@@ -104,6 +105,27 @@ class Evaluation:
         switched = self.settings["provider_switched_at"]
         return max(start, switched) if switched else start
 
+    # -- the uplink (see uplink.py) --
+
+    def follow_uplink(self):
+        """Keeps NH's idea of the uplink in step with the router's active
+        default route: a port change at once, a provider switch once the new
+        link has held for PROVIDER_SWITCH_SETTLE_MINUTES. Skipped while the
+        heartbeat's view is stale."""
+        current = store.current_uplink(self.cur)
+        if current is None or current["received_at"] is None or not current["interface"]:
+            return
+        if self.now - current["received_at"] > timedelta(minutes=config.UPLINK_FRESH_MINUTES):
+            return
+        writes = uplink.follow(self.settings["uplink"], self.settings["uplink_candidate"],
+                               self.settings["uplink_port"], current, self.now)
+        for key, value in writes.items():
+            store.save_setting(self.cur, key, value)
+        if "provider_switched_at" in writes:
+            log.info("network health: provider switch to %s (%s) since %s", current.get("label"),
+                     current["interface"], writes["provider_switched_at"])
+        self.settings = store.settings(self.cur) if writes else self.settings
+
     # -- the readings --
 
     def judge_readings(self, new_records):
@@ -118,6 +140,9 @@ class Evaluation:
             self.judge_paths(record, "ccr2004", lambda n: n in config.INNER_PATH_PROBES, "INNER_PATH")
         if "box" in by_kind:
             self.judge_box(by_kind["box"])
+            # A reading arrived, so the probe is back.
+            for dev in {r["probes"][0].get("dev") for r in by_kind["box"] if r["probes"]} - {None}:
+                self.apply(rules.make_check("box", "BOX_SILENT", False, subject=dev), by_kind["box"][-1]["ts"])
         for record in by_kind.get("boxspeed", []):
             check = rules.check_box_slow(record["speed"])
             if check:
@@ -386,8 +411,13 @@ class Evaluation:
         against its 7-day average (optical power)."""
         previous = store.previous_reading(self.cur, "link", records[0]["ts"])
         for record in records:
-            self.apply(rules.check_link_down(previous and previous["link"], record["link"]), record["ts"])
-            self.apply(rules.check_link_errors(previous and previous["link"], record["link"]), record["ts"])
+            # Counters from another port (the uplink moved) mean nothing
+            # against these: the new port's link_downs isn't 3298 new drops.
+            before = previous and previous["link"]
+            if previous and uplink.port_changed_between(self.settings["uplink_port"], previous["ts"], record["ts"]):
+                before = None
+            self.apply(rules.check_link_down(before, record["link"]), record["ts"])
+            self.apply(rules.check_link_errors(before, record["link"]), record["ts"])
             average, count = store.optic_baseline(self.cur, self.baseline_start(record["ts"]), record["ts"])
             self.apply(rules.check_optic(record["link"], average, count), record["ts"])
             previous = record
@@ -408,6 +438,38 @@ class Evaluation:
             self.apply(rules.check_router_silent(device, last, last_post, self.now), self.now)
         self.apply(rules.check_olt_snmp(store.last_olt_success_received(self.cur), last_probe, last_post, self.now),
                    self.now)
+        self.judge_box_silence(last_probe, last_post)
+
+    def judge_box_silence(self, last_probe, last_post):
+        """Each probe machine that has gone quiet: "Customer probe offline",
+        and its loss/slow alerts closed (with no readings they can't be
+        judged, and mustn't stay up for days). Checked for the probes seen
+        among the newest readings, and any with an alert still open."""
+        feed_fresh = last_post is not None and rules.minutes_since(last_post, self.now) < config.FEED_SILENT_MINUTES
+        router_fresh = (feed_fresh and last_probe is not None
+                        and rules.minutes_since(last_probe, self.now) < config.ROUTER_SILENT_MINUTES)
+        seen = store.last_box_received(self.cur)
+        open_devs = {subject for (device, rule, subject), state in self.states.items()
+                     if device == "box" and state["is_active"] and subject}
+        for dev in sorted(set(seen) | open_devs):
+            check = rules.check_box_silent(dev, seen.get(dev), router_fresh, self.now)
+            self.apply(check, self.now)
+            if check["verdict"]:
+                for rule in rules.BOX_RULES:
+                    self.retire("box", rule, dev, self.now)
+
+    def retire(self, device, rule, subject, at):
+        """Closes an open alert that can no longer be judged (its source went
+        quiet). No clear event: nothing got better, there is just nothing to
+        say, so it is not texted or shown as "back to normal"."""
+        key = (device, rule, subject)
+        state = self.states.get(key)
+        if not state or not state["is_active"]:
+            return
+        if state["incident_id"]:
+            store.close_incident(self.cur, state["incident_id"], at)
+        self.states[key] = {**rules.new_state(), "last_checked_at": at}
+        self.changed.add(key)
 
     # -- state and incidents --
 
@@ -854,11 +916,32 @@ def charts(range_name):
     series = store.chart_series(store.now_utc() - timedelta(hours=hours), bucket)
     with store.transaction() as cur:
         settings = store.settings(cur)
-    return {"range": range_name, "bucket_seconds": bucket, **series, "settings": settings,
+        current = store.current_uplink(cur)
+    known = settings["uplink"] or (uplink.identity(current) if current else None)
+    link = None if known is None else {"interface": known["interface"], "gateway": known.get("gateway"),
+                                       "label": known.get("label"),
+                                       "provider": uplink.provider_name(known.get("label"), known["interface"])}
+    settings = {k: v for k, v in settings.items() if k in ("uplink_capacity_mbps", "provider_switched_at")}
+    return {"range": range_name, "bucket_seconds": bucket, **series, "settings": settings, "uplink": link,
             "thresholds": {"uplink_pct": config.UPLINK_CONGESTED_PCT, "optic_floor_dbm": config.OPTIC_FLOOR_DBM,
                            "loss_amber_pct": config.LOSS_AMBER_PCT, "loss_red_pct": config.LOSS_RED_PCT,
                            "jitter_ms": config.JITTER_HIGH_MS, "cpu_pct": config.CPU_HIGH_PCT,
                            "dns_slow_ms": config.DNS_SLOW_MS}}
+
+
+def sources():
+    """For the Frankfurt server's allow-list sync (tools/frankfurt): each
+    router's public IP as its heartbeat last arrived from it. Only IPs seen
+    in the last few minutes are "current"; Frankfurt keeps its own memory of
+    older ones (a backup link's IP after a failover)."""
+    now = store.now_utc()
+    with store.transaction() as cur:
+        found = store.router_public_ips(cur)
+    return {"routers": [{"router": r["router"], "public_ip": r["public_ip"],
+                         "seen_at": r["seen_at"].isoformat() if r["seen_at"] else None,
+                         "current": r["seen_at"] is not None
+                         and now - r["seen_at"] < timedelta(minutes=config.UPLINK_FRESH_MINUTES)}
+                        for r in found]}
 
 
 def thresholds():

@@ -36,7 +36,26 @@ class FakeStore:
     def lock_evaluation(self, cur): pass
     def load_states(self, cur): return {k: dict(v) for k, v in self.states.items()}
     def save_state(self, cur, key, state): self.states[key] = dict(state)
-    def settings(self, cur): return {"uplink_capacity_mbps": 350.0, "provider_switched_at": None}
+    def settings(self, cur):
+        saved = getattr(self, "saved_settings", {})
+        switched = saved.get("provider_switched_at")
+        return {"uplink_capacity_mbps": float(saved.get("uplink_capacity_mbps", 350.0)),
+                "provider_switched_at": datetime.fromisoformat(switched) if switched else None,
+                "uplink": saved.get("uplink_link"), "uplink_candidate": saved.get("uplink_candidate"),
+                "uplink_port": saved.get("uplink_port")}
+    def save_setting(self, cur, key, value):
+        self.saved_settings = {**getattr(self, "saved_settings", {}), key: value}
+    def current_uplink(self, cur): return getattr(self, "uplink_now", None)
+    def last_box_received(self, cur):
+        """The stored box readings' newest time per dev (stored = received)."""
+        if hasattr(self, "box_seen"):
+            return dict(self.box_seen)
+        seen = {}
+        for row in self.rows:
+            if row["kind"] == "box" and row.get("probes") and row["ts"] <= self.now:
+                dev = row["probes"][0].get("dev")
+                seen[dev] = max(seen.get(dev, row["ts"]), row["ts"])
+        return seen
     def latency_baseline(self, cur, probe, since): return {}, None
     def optic_baseline(self, cur, since, until): return None, 0
     def night_speed_baseline(self, cur, since, until): return None, 0
@@ -187,7 +206,7 @@ class Flow(unittest.TestCase):
         fake.rows += worse
         sent = self.evaluate(fake, worse)
         self.assertEqual(len(sent), 1)
-        self.assertIn("no reply from Airtel gateway", sent[0][1])
+        self.assertIn("no reply from uplink gateway", sent[0][1])
         loss = [i for i in fake.incidents.values() if i["key"][1] == "LOSS"]
         self.assertEqual((len(loss), loss[0]["severity"]), (1, "RED"))
 

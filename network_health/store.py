@@ -684,7 +684,70 @@ def settings(cur):
         capacity = float(config.DEFAULT_UPLINK_CAPACITY_MBPS)
     switched = values.get("provider_switched_at")
     return {"uplink_capacity_mbps": capacity,
-            "provider_switched_at": datetime.fromisoformat(switched) if switched else None}
+            "provider_switched_at": datetime.fromisoformat(switched) if switched else None,
+            # Kept by service.follow_uplink (see uplink.py), never typed in.
+            "uplink": _json_setting(values.get("uplink_link")),
+            "uplink_candidate": _json_setting(values.get("uplink_candidate")),
+            "uplink_port": _json_setting(values.get("uplink_port"))}
+
+
+def _json_setting(text):
+    try:
+        value = json.loads(text) if text else None
+    except ValueError:
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def save_setting(cur, key, value):
+    """One setting written by OPS itself (updated_by NULL). Dicts are stored
+    as JSON, None clears it."""
+    text = json.dumps(value) if isinstance(value, dict) else (None if value is None else str(value))
+    cur.execute(
+        """INSERT INTO nh_settings (key, value, updated_at, updated_by) VALUES (%s, %s, now(), NULL)
+           ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now(), updated_by = NULL""",
+        (key, text))
+
+
+# ---- What the Network page's heartbeat knows (read only) ----
+
+def current_uplink(cur):
+    """The CCR2116's ACTIVE internet link as its 15-second heartbeat last
+    reported it (network_uplinks, written by the Network page): {interface,
+    label, gateway, capacity_mbps, capacity_source, received_at (UTC)}, or
+    None. One indexed row out of a handful."""
+    cur.execute(
+        "SELECT interface, label, gateway_address, capacity_mbps, capacity_source, reading_received_at "
+        "FROM network_uplinks WHERE router = 'ccr2116' AND active "
+        "ORDER BY reading_received_at DESC NULLS LAST LIMIT 1")
+    row = cur.fetchone()
+    if row is None:
+        return None
+    received = row[5].replace(tzinfo=timezone.utc) if row[5] is not None and row[5].tzinfo is None else row[5]
+    return {"interface": row[0], "label": row[1], "gateway": row[2],
+            "capacity_mbps": None if row[3] is None else float(row[3]), "capacity_source": row[4],
+            "received_at": received}
+
+
+def router_public_ips(cur):
+    """Each router's public IP as its heartbeat last arrived from it (the
+    Network page stores it with the reading): [{router, public_ip, seen_at}]."""
+    cur.execute("SELECT router, live->>'from_ip', live_received_at FROM network_latest "
+                "WHERE live ? 'from_ip' ORDER BY router")
+    return [{"router": r[0], "public_ip": r[1],
+             "seen_at": r[2].replace(tzinfo=timezone.utc) if r[2] is not None and r[2].tzinfo is None else r[2]}
+            for r in cur.fetchall() if r[1]]
+
+
+def last_box_received(cur, limit=100):
+    """{dev: when OPS last received a `box` reading from it}, from the newest
+    `limit` box readings only (an index scan, not a table scan: run every
+    minute). A dev with nothing in them isn't listed."""
+    cur.execute(
+        "SELECT probes->0->>'dev', max(received_at) FROM "
+        "(SELECT probes, received_at FROM nh_readings WHERE kind = 'box' ORDER BY ts DESC LIMIT %s) newest "
+        "GROUP BY 1", (limit,))
+    return {dev: received for dev, received in cur.fetchall() if dev}
 
 
 def save_settings(capacity_mbps, provider_switched_at, user_id):

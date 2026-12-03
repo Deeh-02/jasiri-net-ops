@@ -37,6 +37,8 @@ LONG_FACTS = {
     "BOX_BIG_LOSS": [{"dev": "x" * 40, "label": "x" * 80, "loss": 100, "probe": "gw-big", "minutes": 30},
                      {"dev": "x" * 40, "label": "x" * 80, "loss": 100, "probe": "fra-big", "minutes": 30}],
     "BOX_SLOW": [{"dev": "x" * 40, "label": "x" * 80, "mbps": 99999, "plan": 99999}],
+    "BOX_SILENT": [{"dev": "x" * 40, "label": "x" * 80, "minutes": 9_999_999, "last_seen": "x" * 40},
+                   {"dev": "x" * 40, "label": "x" * 80, "minutes": None, "last_seen": None}],
     "AREA_SILENT": [{"area": "x" * 80, "vlan": 9999, "mbps": 0, "usual": 99999},
                     {"area": "x" * 80, "vlan": 9999, "mbps": 0, "usual": 99999, "router_online": True},
                     {"area": "x" * 80, "vlan": 9999, "mbps": 0, "usual": 99999, "router_online": False}],

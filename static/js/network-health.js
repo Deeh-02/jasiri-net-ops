@@ -70,12 +70,21 @@ function badge(status) {
     return el("span", `nh-badge ${cls}`, `${glyph} ${word}`);
 }
 
-const PROBE_NAMES = { "p-gw": "Airtel gateway", "p-cf": "1.1.1.1", "p-goog": "8.8.8.8", "p-nbo": "Nairobi (KIXP)", "p-fra": "Frankfurt",
+// p-gw pings whichever gateway the router's active default route uses; its
+// name comes from that route (uplinkGateway), never a fixed provider.
+const PROBE_NAMES = { "p-gw": "Uplink gateway", "p-cf": "1.1.1.1", "p-goog": "8.8.8.8", "p-nbo": "Nairobi (KIXP)", "p-fra": "Frankfurt",
                       "p-za": "South Africa (Vodacom)" };
 function probeName(name) {
     if (name.startsWith("i-")) return `${PROBE_NAMES[`p-${name.slice(2)}`] || name} via CCR2004`;
+    if (name === "p-gw") return uplinkGateway();
     return PROBE_NAMES[name] || name;
 }
+
+// The uplink as Network Health follows it: the CCR2116's active default
+// route (port, gateway, the route's comment as the provider's name), from
+// the charts payload. Unknown until the charts have loaded.
+function uplinkProvider() { return state.charts?.uplink?.provider || null; }
+function uplinkGateway() { const p = uplinkProvider(); return p ? `${p} gateway` : PROBE_NAMES["p-gw"]; }
 
 // ---- Banner, devices ----
 
@@ -572,10 +581,10 @@ function drawGraphs() {
     if (!c) return;
     const capacity = c.settings.uplink_capacity_mbps;
     drawGraph($("nh-g-uplink"), {
-        title: "Uplink traffic (sfp-sfpplus1)", unit: " Mbps", yFloor0: true,
+        title: `Uplink traffic${c.uplink?.interface ? ` (${c.uplink.interface})` : ""}`, unit: " Mbps", yFloor0: true,
         sub: `average per ${c.bucket_seconds / 60} min · capacity ${num(capacity)} Mbps`,
         series: [
-            { name: "Download (from Airtel)", colour: "--nh-c1", values: c.load.map(r => ({ t: T(r.t), v: r.down })) },
+            { name: uplinkProvider() ? `Download (from ${uplinkProvider()})` : "Download", colour: "--nh-c1", values: c.load.map(r => ({ t: T(r.t), v: r.down })) },
             { name: "Upload", colour: "--nh-c3", values: c.load.map(r => ({ t: T(r.t), v: r.up })) },
             ...(c.load.some(r => r.new_down != null)
                 ? [{ name: "New provider download", colour: "--nh-c1", dash: "2 3", values: c.load.map(r => ({ t: T(r.t), v: r.new_down })) }] : []),
@@ -602,7 +611,7 @@ function drawGraphs() {
     // over its bucket (5 min on 24 h, 30 min on 7 d): one probe test is 10
     // pings, so a single minute's loss moves in steps of 10 %.
     const lossProbes = ["p-gw", "p-cf", "p-nbo", "p-za", "p-fra"].filter(n => names.includes(n));
-    const qualitySub = `average per ${c.bucket_seconds / 60} min · alerts judge the Airtel gateway and 1.1.1.1 only`;
+    const qualitySub = `average per ${c.bucket_seconds / 60} min · alerts judge the ${uplinkGateway()} and 1.1.1.1 only`;
     drawGraph($("nh-g-loss"), {
         title: "Packet loss", sub: qualitySub, unit: "%", yFloor0: true,
         series: probeSeries(c.probes, "loss", lossProbes),
@@ -629,7 +638,7 @@ function drawGraphs() {
     drawGraph($("nh-g-optic"), {
         title: "SFP receive power", sub: "uplink optic", unit: " dBm",
         series: [
-            { name: "Airtel SFP", colour: "--nh-c1", values: c.link.filter(r => r.kind === "link").map(r => ({ t: T(r.t), v: r.rx })) },
+            { name: `${uplinkProvider() || "Uplink"} SFP`, colour: "--nh-c1", values: c.link.filter(r => r.kind === "link").map(r => ({ t: T(r.t), v: r.rx })) },
             ...(c.link.some(r => r.kind === "linknew")
                 ? [{ name: "New provider SFP", colour: "--nh-c5", dash: "2 3", values: c.link.filter(r => r.kind === "linknew").map(r => ({ t: T(r.t), v: r.rx })) }] : []),
         ],
@@ -928,7 +937,7 @@ function drawInsideProbes() {
         series: insideSeries(inner, "rtt", innerNames.filter(n => n.startsWith("i-core"))),
     });
     drawGraph($("nh-g-inner-fra"), {
-        title: "CCR2004 → Frankfurt round trip", unit: " ms", yFloor0: true, sub: `${per} · through the CRS326, CCR2116 and Airtel`,
+        title: "CCR2004 → Frankfurt round trip", unit: " ms", yFloor0: true, sub: `${per} · through the CRS326, CCR2116 and ${uplinkProvider() || "the uplink"}`,
         series: insideSeries(inner, "rtt", innerNames.filter(n => n.startsWith("i-fra"))),
     });
     const hopNames = [...new Set(d.hop.map(r => r.name))].sort(byBaseThenSize);
