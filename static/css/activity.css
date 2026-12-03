@@ -100,6 +100,10 @@ select.act-input {
 }
 .act-input-date { width: auto; min-width: 180px; }
 .act-other, .act-tech-picker { margin-top: 8px; }
+/* Time spent "Other…": typed hours and minutes beside each other. */
+.act-time-other { display: flex; gap: 12px; margin-top: 8px; flex-wrap: wrap; }
+.act-time-part { display: inline-flex; align-items: center; gap: 6px; color: var(--text-dim); font-size: 14px; }
+.act-time-part .act-input { width: 84px; min-height: 40px; padding: 8px 10px; font-size: 15px; }
 .act-actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 8px; }
 .act-form .act-btn-primary { min-width: 180px; }
 

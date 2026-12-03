@@ -683,6 +683,10 @@ run once; until then only these pages error.
   Activity Report, Manage Activity Types) sit in the **Technical Activity Log** group. They
   spent a few days under Reports; the owner moved them back (2026-11-09).
 
+### Time spent: an "Other…" that takes typed hours and minutes (2026-12-03)
+
+Technicians found the four chips too rigid: a 2-hour job had to be logged as "1 hour" or "Half day". The chips stay as they are. A fifth chip, **Other…**, opens hours and minutes boxes. A typed time is stored in the same `time_spent` column as `m<minutes>` (`m105`) and reads "1 h 45 min" in the report and the CSV. The Overview's hours count it exactly. The limit is 7 days; anything else is refused. There is no migration, and old reports are unchanged.
+
 **Phase 2** (needs `migrations/0027_activity_log_phase2.sql`; it is additive, so it can run
 before or after the code is deployed)
 - **Extra questions per activity type:** Customer Installation asks for the customer (search
