@@ -580,11 +580,13 @@ function showLoadError(message) {
     $("act-submit-error-text").textContent = message;
 }
 
-function showForm(title) {
+// The title's last part is green, like every page title ("Submit Activity
+// <span>Report</span>", "Edit <span>ACT-0042</span>").
+function showForm(lead, accent) {
     $("act-submit-error").hidden = true;
     $("act-success").hidden = true;
     $("act-form").hidden = false;
-    $("act-submit-title").textContent = title;
+    $("act-submit-title").innerHTML = `${esc(lead)} <span>${esc(accent)}</span>`;
     $("act-submit-btn").textContent = editing ? "Save changes" : "Submit report";
     $("act-cancel-btn").hidden = !editing;
     setError($("act-form-error"), "");
@@ -596,7 +598,7 @@ async function openNew() {
     if (!res.ok) return showLoadError(res.error);
     options = res.data;
     state = restoredDraft() || blankState();
-    showForm("Submit Activity Report");
+    showForm("Submit Activity", "Report");
     drawAll();
 }
 
@@ -632,7 +634,7 @@ async function openEdit(id) {
             : null,
         client_token: "",
     };
-    showForm(`Edit ${report.reference}`);
+    showForm("Edit", report.reference);
     drawAll();
 }
 
