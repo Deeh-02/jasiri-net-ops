@@ -63,7 +63,7 @@ function restoredDraft() {
         other_location: typeof draft.other_location === "string" ? draft.other_location : "",
         outcome: options.outcomes.some(o => o.key === draft.outcome) ? draft.outcome : base.outcome,
         technician_ids: (draft.technician_ids || []).filter(id => id !== me && options.technicians.some(t => t.id === id)),
-        time_spent: options.time_spent.some(t => t.key === draft.time_spent) ? draft.time_spent : null,
+        time_spent: options.time_spent.some(t => t.key === draft.time_spent) || customMinutes(draft.time_spent) ? draft.time_spent : null,
         description: typeof draft.description === "string" ? draft.description : "",
         remarks: typeof draft.remarks === "string" ? draft.remarks : "",
         client_token: typeof draft.client_token === "string" && draft.client_token ? draft.client_token : base.client_token,
@@ -362,8 +362,41 @@ function drawTechnicians() {
     if (!addable.length) $("act-tech-picker").hidden = true;
 }
 
+// Time spent: the four chips, or "Other…" where the technician types hours
+// and minutes (owner, 2026-12-03: the chips alone were too rigid). A typed
+// time is sent as "m<minutes>" ("m105" = 1 h 45 min).
+let timeOtherOpen = false;
+function customMinutes(key) {
+    const match = /^m([1-9]\d{0,4})$/.exec(key || "");
+    const minutes = match ? Number(match[1]) : 0;
+    return minutes && minutes <= (options?.time_spent_max_minutes || 10080) ? minutes : null;
+}
+function typedMinutes() {
+    const h = $("act-time-h").value.trim(), m = $("act-time-m").value.trim();
+    if (!h && !m) return { empty: true, minutes: null };
+    const hours = Number(h || 0), mins = Number(m || 0);
+    const ok = Number.isInteger(hours) && Number.isInteger(mins) && hours >= 0 && mins >= 0;
+    const total = ok ? hours * 60 + mins : NaN;
+    return { empty: false, minutes: total >= 1 && total <= (options.time_spent_max_minutes || 10080) ? total : null };
+}
+function drawTimeChips() {
+    const custom = !!customMinutes(state.time_spent);
+    $("act-time").innerHTML = options.time_spent.map(t => chipHtml("time", t.key, t.label, t.key === state.time_spent)).join("")
+        + chipHtml("time", "other", "Other…", custom || timeOtherOpen);
+}
 function drawTime() {
-    $("act-time").innerHTML = options.time_spent.map(t => chipHtml("time", t.key, t.label, t.key === state.time_spent)).join("");
+    const minutes = customMinutes(state.time_spent);
+    if (minutes) timeOtherOpen = true;
+    drawTimeChips();
+    $("act-time-other").hidden = !timeOtherOpen;
+    $("act-time-h").value = minutes ? (Math.floor(minutes / 60) || "") : "";
+    $("act-time-m").value = minutes ? (minutes % 60 || "") : "";
+}
+function onTimeTyped() {
+    const typed = typedMinutes();
+    state.time_spent = typed.minutes ? `m${typed.minutes}` : null;
+    drawTimeChips();
+    saveDraft();
 }
 
 function drawText() {
@@ -377,6 +410,7 @@ function drawText() {
 }
 
 function drawAll() {
+    timeOtherOpen = false;      // a fresh form; drawTime opens it again for a typed time
     if (!state.follows_up) $("act-followup-wrap").hidden = true;
     drawCategories(); drawDetails(); drawFollowUp(); drawLocation(); drawOutcomes(); drawTechnicians(); drawTime(); drawText();
     setError($("act-form-error"), "");
@@ -401,8 +435,15 @@ function onChip(e) {
     } else if (kind === "outcome") {
         state.outcome = value;
         drawOutcomes();
+    } else if (kind === "time" && value === "other") {
+        // Tap to open the hours/minutes boxes; tap again to close and clear them.
+        timeOtherOpen = !(timeOtherOpen || customMinutes(state.time_spent));
+        state.time_spent = null;
+        drawTime();
+        if (timeOtherOpen) $("act-time-h").focus();
     } else if (kind === "time") {
         state.time_spent = state.time_spent === value ? null : value;   // tap again to clear
+        timeOtherOpen = false;
         drawTime();
     } else if (kind === "tech") {
         state.technician_ids = state.technician_ids.filter(id => id !== Number(value));
@@ -422,6 +463,7 @@ function problems() {
     else if (state.location === "other" && !state.other_location.trim()) out.push("Say where it was (a few words)");
     if (options.explanation_outcomes.includes(state.outcome) && !state.description.trim()) out.push("Add a one-line explanation for this outcome");
     if (!state.activity_date) out.push("Pick the date");
+    if (timeOtherOpen && !typedMinutes().empty && !typedMinutes().minutes) out.push("Time spent: type hours and/or minutes (whole numbers, up to 7 days)");
     for (const f of currentFields()) {
         const v = state.details[f.key];
         if (f.required && (v === undefined || v === null || String(typeof v === "object" ? v.id : v).trim() === "")) out.push(`${f.label} is required`);
@@ -619,6 +661,8 @@ export function initActivitySubmit() {
     $("act-other-location").addEventListener("input", (e) => { state.other_location = e.target.value; saveDraft(); });
     $("act-description").addEventListener("input", (e) => { state.description = e.target.value; saveDraft(); });
     $("act-remarks").addEventListener("input", (e) => { state.remarks = e.target.value; saveDraft(); });
+    $("act-time-h").addEventListener("input", onTimeTyped);
+    $("act-time-m").addEventListener("input", onTimeTyped);
     $("act-remarks-open").addEventListener("click", () => {
         $("act-remarks-wrap").hidden = false;
         $("act-remarks-open").hidden = true;

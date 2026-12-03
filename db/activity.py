@@ -77,7 +77,7 @@ def _report(row):
     r["last_edited_at"] = utc_iso(r["last_edited_at"])
     r["area"] = r["location"] or r["other_location"]
     r["outcome_label"] = logic.OUTCOME_LABELS.get(r["outcome"], r["outcome"])
-    r["time_spent_label"] = logic.TIME_SPENT_LABELS.get(r["time_spent"])
+    r["time_spent_label"] = logic.time_spent_label(r["time_spent"])
     if r["followed_up_by"]:
         r["followed_up_by"]["outcome_label"] = logic.OUTCOME_LABELS.get(r["followed_up_by"]["outcome"], r["followed_up_by"]["outcome"])
     r["still_open"] = r["outcome"] in logic.UNFINISHED_OUTCOMES and not r["followed_up_by"]
@@ -118,6 +118,7 @@ def get_options(user_id):
         "default_outcome": logic.DEFAULT_OUTCOME,
         "explanation_outcomes": list(logic.EXPLANATION_OUTCOMES),
         "time_spent": [{"key": k, "label": label} for k, label, _ in logic.TIME_SPENT],
+        "time_spent_max_minutes": logic.CUSTOM_TIME_MAX_MINUTES,
         "last_location": {"location_id": last[0], "other_location": last[1]} if last else None,
     }
 

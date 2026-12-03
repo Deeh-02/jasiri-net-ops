@@ -70,6 +70,22 @@ class CheckReport(unittest.TestCase):
         self.assertTrue(logic.check_report(fields(outcome="done-ish"), TODAY)[1])
         self.assertTrue(logic.check_report(fields(time_spent="2h"), TODAY)[1])
 
+    def test_a_typed_time_is_kept_as_minutes(self):
+        # "Other…" on the form: hours and minutes, sent as "m<minutes>" (2026-12-03).
+        cleaned, errors = logic.check_report(fields(time_spent="m105"), TODAY)
+        self.assertEqual((cleaned["time_spent"], errors), ("m105", []))
+        self.assertEqual(logic.time_spent_label("m105"), "1 h 45 min")
+        self.assertEqual(logic.time_spent_label("m30"), "30 min")
+        self.assertEqual(logic.time_spent_label("m120"), "2 h")
+        self.assertEqual(logic.time_spent_label("half_day"), "Half day")      # the chips are unchanged
+        self.assertIsNone(logic.time_spent_label(None))
+        self.assertEqual(logic.hours_for({"m90": 2, "1h": 1}), 4.0)
+        for bad in ("m0", "m", "m-5", "m05", "m1.5", f"m{logic.CUSTOM_TIME_MAX_MINUTES + 1}", "M60", "m60 "):
+            with self.subTest(bad=bad):
+                self.assertEqual(logic.check_report(fields(time_spent=bad), TODAY)[1],
+                                 ["Time spent: type hours and/or minutes, up to 7 days"]
+                                 if bad.startswith("m") else ["Unknown time spent"])
+
     def test_blank_optional_text_becomes_none(self):
         cleaned, _ = logic.check_report(fields(description="  ", remarks=""), TODAY)
         self.assertIsNone(cleaned["description"])

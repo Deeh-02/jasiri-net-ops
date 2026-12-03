@@ -3,6 +3,7 @@ must contain, who may edit it, the reference format, and the Overview's
 bucketing and shares. db/activity.py does the queries; tests/test_activity.py
 exercises everything here directly. See migration 0026 for the tables.
 """
+import re
 from datetime import date, timedelta
 
 # Outcome keys are stored as text (no CHECK, like every enum-like column here).
@@ -30,6 +31,41 @@ TIME_SPENT = [
 ]
 TIME_SPENT_LABELS = {k: label for k, label, _ in TIME_SPENT}
 TIME_SPENT_HOURS = {k: hours for k, _, hours in TIME_SPENT}
+# "Other": the technician types the time (owner, 2026-12-03: the four chips
+# were too rigid). Stored in the same text column as "m<minutes>" ("m105" =
+# 1 h 45 min), so the chips' keys and old reports are unchanged and the
+# Overview counts it exactly. Up to a week: a longer job is several reports.
+CUSTOM_TIME = re.compile(r"m([1-9][0-9]{0,4})")
+CUSTOM_TIME_MAX_MINUTES = 7 * 24 * 60
+
+
+def custom_minutes(key):
+    """The minutes in a typed time ("m105" -> 105), or None."""
+    match = CUSTOM_TIME.fullmatch(key or "")
+    minutes = int(match[1]) if match else None
+    return minutes if minutes and minutes <= CUSTOM_TIME_MAX_MINUTES else None
+
+
+def minutes_text(minutes):
+    """105 -> "1 h 45 min", 30 -> "30 min", 120 -> "2 h"."""
+    hours, rest = divmod(minutes, 60)
+    return " ".join(part for part in (f"{hours} h" if hours else "", f"{rest} min" if rest else "") if part)
+
+
+def time_spent_label(key):
+    """What a report's time spent reads as, or None (not given / unknown)."""
+    if key in TIME_SPENT_LABELS:
+        return TIME_SPENT_LABELS[key]
+    minutes = custom_minutes(key)
+    return minutes_text(minutes) if minutes else None
+
+
+def time_spent_hours(key):
+    """Hours a report's time spent counts as in the Overview (0 if unknown)."""
+    if key in TIME_SPENT_HOURS:
+        return TIME_SPENT_HOURS[key]
+    minutes = custom_minutes(key)
+    return minutes / 60 if minutes else 0
 
 # A technician can edit their own report for this long after submitting it.
 # An admin can edit any report at any time.
@@ -108,8 +144,9 @@ def check_report(fields, today):
         errors.append(f"Description is too long (max {DESCRIPTION_MAX} characters)")
 
     time_spent = fields.get("time_spent") or None
-    if time_spent is not None and time_spent not in TIME_SPENT_LABELS:
-        errors.append("Unknown time spent")
+    if time_spent is not None and time_spent_label(time_spent) is None:
+        errors.append("Time spent: type hours and/or minutes, up to 7 days" if str(time_spent).startswith("m")
+                      else "Unknown time spent")
 
     remarks = _clean_text(fields.get("remarks"))
     if remarks and len(remarks) > REMARKS_MAX:
@@ -229,7 +266,7 @@ def check_follow_up(target, report_id, activity_date):
 
 def hours_for(time_spent_counts):
     """time_spent key -> reports, into total hours. Unknown keys count as zero."""
-    return sum(TIME_SPENT_HOURS.get(key, 0) * n for key, n in time_spent_counts.items())
+    return sum(time_spent_hours(key) * n for key, n in time_spent_counts.items())
 
 
 def default_overview_range(today):
