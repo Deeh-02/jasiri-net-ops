@@ -15,7 +15,9 @@ GSM7_BASIC = set(
     "@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !\"#¤%&'()*+,-./0123456789:;<=>?"
     "¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà"
 )
-PROBE_LABELS = {"p-gw": "Airtel gateway", "p-cf": "1.1.1.1", "p-fra": "Frankfurt", "p-za": "South Africa (Vodacom)"}
+# p-gw pings whichever gateway the router's active default route uses (the
+# router script re-points it), so it is "the uplink gateway", not a provider.
+PROBE_LABELS = {"p-gw": "uplink gateway", "p-cf": "1.1.1.1", "p-fra": "Frankfurt", "p-za": "South Africa (Vodacom)"}
 
 
 def is_gsm7(text):
@@ -146,7 +148,7 @@ def problem_text(rule, facts):
             return f"router DNS failing ({number(facts.get('fails'))} of 2 lookups failed)"
         return f"router DNS slow, worst lookup {number(facts.get('ms'))}ms"
     if rule == "ROUTER_SILENT":
-        return f"no readings {number(facts.get('minutes'))}min. Airtel or router down"
+        return f"no readings {number(facts.get('minutes'))}min. Uplink or router down"
     if rule == "OLT_CRC":
         return f"OLT uplink damaging frames, {pct_text(facts.get('pct'))}% of frames to customers (CRS326-OLT link)"
     if rule == "OLT_RESTART":
@@ -169,6 +171,11 @@ def problem_text(rule, facts):
         to = "Frankfurt" if facts.get("probe") == config.BOX_FRA_BIG_PROBE else "first router"
         return (f"Customer path losing big packets (CRS-OLT link?): {number(facts.get('loss'))}% big-ping loss to {to} "
                 f"({number(facts.get('minutes'))}min avg), {gsm_name(facts.get('label') or facts.get('dev'), 20)}")
+    if rule == "BOX_SILENT":
+        name = gsm_name(facts.get('label') or facts.get('dev'), 20)
+        if facts.get("minutes") is None:
+            return f"Customer probe at {name} offline (no readings)"
+        return f"Customer probe at {name} offline, no readings for {duration_text(facts['minutes'])}"
     if rule == "BOX_SLOW":
         return (f"Customer line slow: {number(facts.get('mbps'))}Mbps of {number(facts.get('plan'))}Mbps plan "
                 f"at {gsm_name(facts.get('label') or facts.get('dev'), 20)}")
@@ -237,6 +244,7 @@ def recovered_text(rule, subject):
         "CUSTOMER_PATH_DOWN": f"customer path ({short(subject)})",
         "BOX_BIG_LOSS": f"customer path big packets ({gsm_name(config.BOX_NAMES.get(subject, subject), 20)})",
         "BOX_SLOW": f"customer line speed ({gsm_name(config.BOX_NAMES.get(subject, subject), 20)})",
+        "BOX_SILENT": f"customer probe ({gsm_name(config.BOX_NAMES.get(subject, subject), 20)})",
         "AREA_SILENT": f"area {short(subject, 44)}",
         "LANLINK_DOWN": f"link {link_label_of(subject)}",
         "LANLINK_DAMAGE": f"link {link_label_of(subject)} frames",
@@ -256,7 +264,8 @@ def recovered_text(rule, subject):
 def fire_message(device, rule, facts, since):
     # A silence rule fires 10 minutes INTO the silence; "Since" should say
     # when the data stopped, not when OPS noticed.
-    if rule in ("FEED_SILENT", "ROUTER_SILENT", "OLT_SNMP_SILENT", "SITE_PPP_DOWN") and facts.get("minutes") is not None:
+    if rule in ("FEED_SILENT", "ROUTER_SILENT", "OLT_SNMP_SILENT", "SITE_PPP_DOWN", "BOX_SILENT") \
+            and facts.get("minutes") is not None:
         since = since - timedelta(minutes=facts["minutes"])
     if rule == "OLT_RESTART":
         # Seen at the first reading after it; the uptime says when it came back.

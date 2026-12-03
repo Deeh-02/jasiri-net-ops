@@ -1,0 +1,8 @@
+[Unit]
+Description=Keep ufw and rsyslog open to the routers' current public IP (JASIRI NET OPS)
+After=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/jasiri/allow-sync.env
+ExecStart=/usr/bin/python3 /usr/local/bin/jasiri-allow-sync

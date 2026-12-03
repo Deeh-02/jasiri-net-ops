@@ -13,6 +13,7 @@ Nothing here returns phone numbers, payment amounts or PPP passwords — the
 router script never reads /ppp secret at all.
 """
 import hmac
+import ipaddress
 import json
 import logging
 import os
@@ -216,6 +217,22 @@ def check_token(authorization, slug):
     return hmac.compare_digest(authorization[len("Bearer "):].encode(), expected.encode())
 
 
+def public_ip(request):
+    """The caller's public IP: the first public address in X-Forwarded-For
+    (Render's proxy puts the client there), else the socket's peer. Only
+    ever stored for a request whose token has already been checked."""
+    candidates = [part.strip() for part in (request.headers.get("x-forwarded-for") or "").split(",")]
+    candidates.append(request.client.host if request.client else "")
+    for candidate in candidates:
+        try:
+            address = ipaddress.ip_address(candidate)
+        except ValueError:
+            continue
+        if address.is_global:
+            return str(address)
+    return None
+
+
 def parse_message(data):
     """LiveMessage or SessionsMessage, or raises ValueError/ValidationError."""
     if not isinstance(data, dict):
@@ -262,7 +279,10 @@ async def ingest(request: Request):
     except ValueError as e:
         _reject(422, str(e), slug)
     if isinstance(message, LiveMessage):
-        result = db.record_live(slug, message.model_dump())
+        # The router's public IP rides along with the reading: Network
+        # Health hands it to the Frankfurt server, whose firewall and syslog
+        # filter must follow a provider change (2026-12-03).
+        result = db.record_live(slug, {**message.model_dump(), "from_ip": public_ip(request)})
         # The heartbeat is also the SmartOLT poller's clock (Phase 6A). It
         # only starts a thread when a poll is due, and never raises.
         smartolt.poll_if_due()

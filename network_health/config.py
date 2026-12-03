@@ -20,8 +20,27 @@ from datetime import datetime, timezone
 # down. The shipper sends an empty batch every minute when nothing is new.
 FEED_SILENT_MINUTES = 10
 # POSTs still arriving but no `probe` record for this long = the routers
-# can't reach Frankfurt (expected during an Airtel outage: same uplink).
+# can't reach Frankfurt (expected during an uplink outage: same uplink).
 ROUTER_SILENT_MINUTES = 10
+
+# ---- Following the uplink (2026-12-03, after the Airtel -> MPAPS switch) ----
+
+# The uplink is whichever default route the CCR2116 is using, as the Network
+# page's 15-second heartbeat reports it (network_uplinks). A different link
+# (port or gateway) that stays the uplink this long is a provider switch:
+# "provider switched at" is set to when it took over, and the capacity to
+# that link's admin figure on the Network page. A failover shorter than this
+# is not a switch (its baselines would be thrown away for nothing).
+PROVIDER_SWITCH_SETTLE_MINUTES = 60
+# The heartbeat's view of the uplink older than this is not trusted.
+UPLINK_FRESH_MINUTES = 3
+# Words a route comment carries that aren't the provider's name
+# ("airtel Primary", "MPAPS ROUTE", "veenet PRIMARY").
+UPLINK_LABEL_NOISE = ("primary", "backup", "route", "link", "uplink", "main", "isp", "wan")
+# After the uplink's port changes, the router's LINK counters (link_downs,
+# errors) come from another port: a reading this close to the change is not
+# compared with the one before it.
+UPLINK_PORT_CHANGE_MARGIN_MINUTES = 2
 
 # A batch bigger than this is refused (413). The contract says about 400 KB.
 MAX_BODY_BYTES = 1024 * 1024
@@ -169,6 +188,12 @@ BOX_PRIMARY = "fra"
 BOX_HOPS = ("gw", "core", "airtel")
 BOX_TARGETS = (BOX_PRIMARY, *BOX_HOPS)                 # the loss chart's panels, in this order
 BOX_NAMES = {"home-kwamlima": "Kwa Mlima"}              # a dev's name on the page and in the SMS
+# No `box` reading from a probe machine for this long = it is off or cut off
+# ("Customer probe offline"). Its loss/slow alerts are closed then: with no
+# readings they can't be judged, and must not stay up for days (Kwa Mlima,
+# silent from 27 Nov, still showed 23 Nov's loss on 3 Dec). Not judged while
+# the CCR2116 itself is silent (the probe reports through it).
+BOX_SILENT_MINUTES = 30
 BOX_CHART_DAYS = 7
 BOX_READING_SECONDS = 300            # the probe machine pings every 5 minutes
 # Alerts. BIG_LOSS (owner, 2026-11-23): the rolling BOX_LOSS_WINDOW_MINUTES average

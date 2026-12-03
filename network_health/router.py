@@ -104,6 +104,16 @@ async def ingest(request: Request):
     return {"ok": True, **result}
 
 
+@router.get("/network/health/sources")
+def get_sources(request: Request):
+    """The routers' public IPs, for the Frankfurt server's allow-list sync
+    (tools/frankfurt/jasiri-allow-sync.py): the same token as the shipper's
+    ingest, so only that server can read it."""
+    if not token_is_valid(request.headers.get("authorization")):
+        raise HTTPException(status_code=401, detail="invalid token")
+    return service.sources()
+
+
 @router.get("/network/health/status")
 def health_status(key: str = Query("")):
     expected = (os.environ.get("NH_STATUS_KEY") or "").strip()

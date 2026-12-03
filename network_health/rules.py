@@ -58,11 +58,12 @@ RULE_LABELS = {
     "LINE_NO_INTERNET": "Line up, no internet",
     "BOX_BIG_LOSS": "Customer path losing big packets (CRS-OLT link?)",
     "BOX_SLOW": "Customer line slow",
+    "BOX_SILENT": "Customer probe offline",
 }
 # The probe machine on a customer line (`box`, `boxspeed`).
-BOX_RULES = ("BOX_BIG_LOSS", "BOX_SLOW")
+BOX_RULES = ("BOX_BIG_LOSS", "BOX_SLOW")      # judged on the probe's readings; closed while it is silent
 # The rules the "Inside network" section lists as its active problems.
-INSIDE_RULES = ("BOX_BIG_LOSS", "BOX_SLOW", "OLT_CRC", "OLT_RESTART", "OLT_LINK_DOWN", "OLT_SNMP_SILENT", "INNER_PATH_LOSS", "INNER_PATH_DOWN",
+INSIDE_RULES = ("BOX_SILENT", "BOX_BIG_LOSS", "BOX_SLOW", "OLT_CRC", "OLT_RESTART", "OLT_LINK_DOWN", "OLT_SNMP_SILENT", "INNER_PATH_LOSS", "INNER_PATH_DOWN",
                 "CUSTOMER_PATH_LOSS", "CUSTOMER_PATH_DOWN", "AREA_SILENT", "LANLINK_DOWN", "LANLINK_DAMAGE",
                 "LANLINK_DROPS")
 # The rules the "Access network" section lists. The page-only ones
@@ -86,7 +87,7 @@ CLEAR_AFTER = {"FEED_SILENT": 1, "ROUTER_SILENT": 1, "SPEED_LOW": 1, "OPTIC_DEGR
                "OLT_CRC": config.OLT_CRC_CLEAR_AFTER, "OLT_RESTART": 1, "OLT_LINK_DOWN": 1, "OLT_SNMP_SILENT": 1,
                "INNER_PATH_DOWN": 1, "CUSTOMER_PATH_DOWN": 1, "AREA_SILENT": 1, "LANLINK_DOWN": 1,
                "PON_DOWN": 1, "PON_FIBRE_FAULT": 1, "PON_POWER_CUT": 1, "ONT_LIGHT_LOSS": 1, "SITE_PPP_DOWN": 1,
-               "PPP_MASS_DROP": 1, "LINE_NO_INTERNET": 1, "BOX_BIG_LOSS": 1}
+               "PPP_MASS_DROP": 1, "LINE_NO_INTERNET": 1, "BOX_BIG_LOSS": 1, "BOX_SILENT": 1}
 # For these a LOWER value is worse (an incident's "peak" is its lowest value).
 LOWER_IS_WORSE = ("SPEED_LOW", "OPTIC_DEGRADING", "BOX_SLOW")
 
@@ -392,6 +393,21 @@ def check_box_slow(speed):
     return make_check("box", "BOX_SLOW", cf < plan * config.BOX_SLOW_FRACTION, value=cf, subject=dev,
                       facts={"dev": dev, "label": config.BOX_NAMES.get(dev, dev), "mbps": cf, "plan": plan,
                              "fra": speed.get("fra_mbps")})
+
+
+def check_box_silent(dev, last_received_at, router_fresh, now):
+    """No `box` reading from this probe machine for BOX_SILENT_MINUTES.
+    Measured from when OPS received its newest one (as ROUTER_SILENT). Not
+    judged while the CCR2116 itself is silent (router_fresh False): the
+    probe reports through it, so its silence says nothing about the probe.
+    last_received_at None = none left in storage: silent, since unknown."""
+    if not router_fresh:
+        return make_check("box", "BOX_SILENT", None, subject=dev)
+    minutes = None if last_received_at is None else minutes_since(last_received_at, now)
+    silent = minutes is None or minutes >= config.BOX_SILENT_MINUTES
+    return make_check("box", "BOX_SILENT", silent, value=minutes, subject=dev, immediate=True,
+                      facts={"dev": dev, "label": config.BOX_NAMES.get(dev, dev), "minutes": minutes,
+                             "last_seen": last_received_at.isoformat() if last_received_at else None})
 
 
 def check_area_silent(vlan, name, step, usual_mbps, first_seen, router_online=None):

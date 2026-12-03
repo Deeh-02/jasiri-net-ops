@@ -157,6 +157,16 @@ Started 2026-11-15 at the owner's request, after Phase 6 was merged to `main`.
   11 Sep to 9 Nov 2026 at the owner's request, and the "Derrick Weru → Power & solar" rule
   deleted. Both are in `finance_audit_log`. No migration.
 
+### Network Health follows the uplink by itself; a silent customer probe says so (2026-12-03)
+
+The Airtel → MPAPS switch left Network Health blind for 27 hours and took eight manual fixes. See `docs/network-health-follows-the-uplink.md`.
+
+- **OPS follows the uplink.** On each judging pass, NH reads the CCR2116's active link from the Network page's heartbeat (`network_uplinks`). When the port changes, the LINK counters are not compared across it, so a new port's `link_downs` no longer looks like "3298 drops". A different link (port or gateway) that holds for 60 minutes is a provider switch: "provider switched at" is set to when it took over, and the capacity is taken from the Network page's admin figure. A shorter failover is forgotten. Kept in `nh_settings` (`uplink_link`, `uplink_candidate`, `uplink_port`); no migration.
+- **Labels follow it.** "Uplink traffic (sfp-sfpplus3)", "Download (from MPAPS)", "MPAPS SFP", "MPAPS gateway". SMS now say "uplink gateway" and "Uplink or router down".
+- **Router scripts** (`router/nh/`): `probe-log`, `link-log` and `speed-log` measure the active default route's port, not a fixed `sfp-sfpplus1`, and `probe-log` re-points p-gw at that route's gateway. The log lines are unchanged. **One-time paste on the CCR2116.**
+- **Frankfurt** (`tools/frankfurt/`): `jasiri-allow-sync` runs every minute and keeps ufw and the rsyslog filter open to the routers' public IP. OPS now stores that IP with each heartbeat and serves it at `GET /network/health/sources`, which uses the shipper's token. **One-time install on the server.**
+- **Customer probe offline** (`BOX_SILENT`, page only): no `box` reading for 30 minutes. The probe's loss and slow alerts are closed without a clear SMS (Kwa Mlima's 23 Nov alert was still up on 3 Dec). This is not judged while the CCR2116 itself is silent.
+
 ### Network page: each internet link keeps its own port and name (2026-12-01)
 
 After the switch from Airtel to MPAPS, MPAPS's traffic showed up as "veenet PRIMARY" and MPAPS itself was missing. MPAPS's VLAN 64 rides on sfp-sfpplus3, the port Veenet used. The router script reports a port once, for the first route that reaches it, and the dead Veenet route got there first through a *failed* ARP entry for its gateway on MPAPS-vlan64.
