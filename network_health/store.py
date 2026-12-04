@@ -15,7 +15,10 @@ from psycopg2.extras import Json, execute_values
 
 from db.connection import db_cursor
 
-from network_health import config, feed
+from network_health import config
+# By name: this module has its own feed() (the feed row), which would hide
+# the feed module (2026-12-04: page_basics failed with a 500).
+from network_health.feed import KNOWN_KINDS
 
 
 @contextmanager
@@ -923,7 +926,7 @@ def page_basics():
         # One (kind, ts) index probe per kind. GROUP BY kind read the whole
         # table (~150 MB) on every page load (2026-12-04 outage).
         cur.execute("SELECT k, (SELECT max(ts) FROM nh_readings WHERE kind = k) FROM unnest(%s::text[]) AS k",
-                    (list(feed.KNOWN_KINDS),))
+                    (list(KNOWN_KINDS),))
         latest = {kind: ts for kind, ts in cur.fetchall() if ts is not None}
         return feed(cur), settings(cur), latest
 
