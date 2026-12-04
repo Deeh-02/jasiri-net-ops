@@ -1,10 +1,10 @@
-import { authHeaders, showView, navigate, registerRoute, registerRouteResetter, can } from "./common.js";
+import { authHeaders, showView, registerRoute } from "./common.js";
 
-// Hotspot Areas (#/areas): each hotspot area's download and upload now and over
-// the last 24 hours, read every 5 min from the CCR2004's VLANs. It lives under
-// Hotspot Status as a third tab (Status / Trends / Areas). The data is Network
-// Health's (/network/health/areas), so the tab and the page need Network Health
-// > View. Every value goes onto the page as text.
+// Hotspot Traffic (#/areas): each hotspot area's download and upload now and
+// over the last 24 hours, read every 5 min from the CCR2004's VLANs. Its own
+// row in the sidebar's Hotspot section. The data is Network Health's
+// (/network/health/areas), so the page needs Network Health > View (the
+// sidebar hides the row otherwise). Every value goes onto the page as text.
 
 const REFRESH_MS = 60000;
 const SVG = "http://www.w3.org/2000/svg";
@@ -134,14 +134,6 @@ async function load() {
 }
 
 export function initAreas() {
-    document.querySelectorAll("#view-areas [data-tab-route]")
-        .forEach(b => b.addEventListener("click", () => navigate(b.dataset.tabRoute)));
-    // The Areas tab on Hotspot Status / Trends / Areas shows only to those who
-    // may see Network Health. Runs before every navigation, so it is right
-    // by the time either page is on screen.
-    registerRouteResetter(() => {
-        document.querySelectorAll('[data-tab-route="areas"]').forEach(b => { b.hidden = !can("network_health", "view"); });
-    });
     registerRoute("areas", () => {
         showView("view-areas");
         load();

@@ -55,7 +55,7 @@ const KPI_LIMIT = 6;
 const CARDS = [
     { id: "revenue", section: "revenue", title: "Revenue", sub: "Last 14 days", span: 8, go: ["revenue-overview", "Revenue overview"], draw: drawRevenue },
     { id: "sites", section: "sites", title: "Sites", sub: "Right now", span: 4, go: ["status", "Hotspot Status"], draw: drawSites },
-    { id: "people", section: "people", title: "People online", sub: "This week, hour by hour", span: 8, go: ["trends", "Trends"], draw: drawPeople },
+    { id: "people", section: "people", title: "People online", sub: "This week, hour by hour", span: 8, go: ["trends", "Hotspot Trends"], draw: drawPeople },
     { id: "busiest", section: "sites", title: "Busiest sites", sub: "People online right now", span: 4, go: ["status", "Hotspot Status"], draw: drawBusiest },
     { id: "uplink", section: "uplink", title: "Internet uplink", sub: "Last 24 hours", span: 8, go: ["network", "Network Analysis"], draw: drawUplink },
     { id: "stock", section: "stock", title: "Stock", sub: "What needs reordering", span: 4, go: ["stock", "Stock"], draw: drawStock },

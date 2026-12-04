@@ -128,7 +128,7 @@ const ROUTE_PERMISSION_MAP = {
     // Network Health: its own section (network_health:view), not Sites:
     // the uplink's health, no customer data.
     "network-health": ["network_health", "view"],
-    // Hotspot Status's Areas tab: Network Health's data, so the same switch.
+    // Hotspot Traffic: Network Health's data, so the same switch.
     areas: ["network_health", "view"],
     // Technical Activity Log: Reports is the group's base permission (your own
     // reports, plus everyone's with view_all), Submit and Overview each have
@@ -469,14 +469,15 @@ function parseRoute(hash) {
     return { name: parts[0] || "home", params: parts.slice(1) };
 }
 
-// The sidebar is a list of titled sections (Operations, Network, Technical
+// The sidebar is a list of titled sections (Operations, Hotspot, Network, Technical
 // Activity Log, Inventory, Reports, Finance, Alerts, System), each page a row with its own
 // icon. Sections start open; a section you fold shut stays shut (remembered
 // per browser) until you open it again or land on one of its pages, which
 // opens it so the current page is always visible.
 const NAV_GROUP_ROUTES = {
-    ops: ["home", "dashboard", "sites"],
-    network: ["status", "trends", "areas", "site-detail", "manage-sites", "packages", "network", "olt", "network-health"],
+    ops: ["home", "dashboard"],
+    hotspot: ["sites", "status", "trends", "areas", "site-detail", "manage-sites", "packages"],
+    network: ["network", "olt", "network-health"],
     system: ["users", "roles"],
     inventory: ["inventory", "stock", "inventory-log", "inventory-manage"],
     alerts: ["notifications", "alert-templates", "customers", "broadcast"],
@@ -486,8 +487,8 @@ const NAV_GROUP_ROUTES = {
 };
 
 // Pages reached from inside another page light up that page's sidebar row:
-// Trends, one site, Manage sites and Packages all open from Hotspot Status.
-const NAV_ACTIVE_ALIAS = { trends: "status", areas: "status", "site-detail": "status", "manage-sites": "status", packages: "status",
+// one site, Manage sites and Packages all open from Hotspot Status.
+const NAV_ACTIVE_ALIAS = { "site-detail": "status", "manage-sites": "status", packages: "status",
                            "revenue-overview": "revenue" };
 
 function setActiveNav(name) {

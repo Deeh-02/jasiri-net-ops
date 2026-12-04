@@ -572,8 +572,6 @@ function stopPolling() {
 }
 
 export function initStatus() {
-    document.querySelectorAll("#view-status [data-tab-route]")
-        .forEach(b => b.addEventListener("click", () => navigate(b.dataset.tabRoute)));
     wireProblemActions();
 
     registerRoute("status", () => {

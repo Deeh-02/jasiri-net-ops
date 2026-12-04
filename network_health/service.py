@@ -677,7 +677,7 @@ def sms_card(days=1):
 
 
 def areas_card():
-    """The Areas page under Hotspot Status: each CCR2004 VLAN's download and
+    """The Hotspot Traffic page (#/areas): each CCR2004 VLAN's download and
     upload now, and its last 24 hours."""
     now = store.now_utc()
     with store.transaction() as cur:
