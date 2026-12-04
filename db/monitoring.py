@@ -440,12 +440,19 @@ def ingest_snapshot(snapshot, raw_payload, router_ts, router_ts_utc, offset_minu
         )
         last_state = dict(cur.fetchall())
 
+        # One index probe per site on (monitored_site_id, received_at DESC).
+        # Asking "which sites since <time>" instead read the whole table (no
+        # index starts with received_at): ~140 MB per heartbeat, 90+ seconds
+        # on the free tier's disk, and since this runs inside an async route
+        # it froze the whole site (2026-12-04 outage).
         cur.execute(
             """
-            SELECT DISTINCT monitored_site_id FROM site_session_counts
-            WHERE granularity = 'raw' AND received_at > now() - %s
+            SELECT s.id FROM unnest(%s::int[]) AS s(id)
+            WHERE EXISTS (SELECT 1 FROM site_session_counts c
+                          WHERE c.monitored_site_id = s.id AND c.granularity = 'raw'
+                            AND c.received_at > now() - %s)
             """,
-            (SESSION_COUNT_INTERVAL,),
+            ([site["id"] for site in sites], SESSION_COUNT_INTERVAL),
         )
         recently_counted = {r[0] for r in cur.fetchall()}
 
