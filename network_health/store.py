@@ -15,7 +15,7 @@ from psycopg2.extras import Json, execute_values
 
 from db.connection import db_cursor
 
-from network_health import config
+from network_health import config, feed
 
 
 @contextmanager
@@ -168,8 +168,14 @@ def previous_reading(cur, kind, before):
 
 
 def last_received_at(cur, kind):
-    """When OPS last stored a reading of this kind (not the reading's ts)."""
-    cur.execute("SELECT max(received_at) FROM nh_readings WHERE kind = %s", (kind,))
+    """When OPS last stored a reading of this kind (not the reading's ts).
+    Looked for among the newest readings by ts, through the (kind, ts)
+    index: a backfill's rows are the newest there too while the router is
+    silent. max(received_at) over the kind read every row of it, every
+    minute (no index has received_at), on the free tier's small disk
+    budget (2026-12-04 outage)."""
+    cur.execute("SELECT max(received_at) FROM (SELECT received_at FROM nh_readings WHERE kind = %s "
+                "ORDER BY ts DESC LIMIT 200) newest", (kind,))
     return cur.fetchone()[0]
 
 
@@ -906,8 +912,11 @@ def active_rules():
 def page_basics():
     """The feed row, the settings and the newest reading of each kind."""
     with db_cursor() as (_, cur):
-        cur.execute("SELECT kind, max(ts) FROM nh_readings GROUP BY kind")
-        latest = dict(cur.fetchall())
+        # One (kind, ts) index probe per kind. GROUP BY kind read the whole
+        # table (~150 MB) on every page load (2026-12-04 outage).
+        cur.execute("SELECT k, (SELECT max(ts) FROM nh_readings WHERE kind = k) FROM unnest(%s::text[]) AS k",
+                    (list(feed.KNOWN_KINDS),))
+        latest = {kind: ts for kind, ts in cur.fetchall() if ts is not None}
         return feed(cur), settings(cur), latest
 
 
