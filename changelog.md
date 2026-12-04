@@ -5,6 +5,16 @@ Phase-based, not version-based — this project ships in named phases (see
 concise, user-facing summary; full technical detail lives in the git log
 and in `phase.md`'s own per-phase writeups.
 
+## A slow database no longer freezes the whole app (2026-12-04)
+
+The 4 Dec outage got as wide as it did because the heartbeat routes are `async` and called the database directly. While a query ran, nothing else could run: no page, login or CSS file. All four such routes now only read the request in `async` code and do the database work in a worker thread, like the Network Health ingest already did: the Hotspot heartbeat (`/monitoring/ingest`), the CCR2116 heartbeat (`/network/ingest`), the customer import and the PPPoE recharge upload. A slow database now slows those routes, not the app.
+
+Since heartbeats can now overlap, each one waits its turn:
+- **Hotspot:** one snapshot at a time, so two can't log the same site change. A snapshot still waiting after 45 s is dropped with a 503 and a warning. The next one, a minute later, carries the same sites.
+- **CCR2116:** a live reading that arrives while the previous one is still being stored is skipped with a warning; the next comes 15 s later. Session-list parts are never skipped.
+
+No migration, and no change on the routers.
+
 ## Hotspot heartbeat: no more whole-table read every minute (2026-12-04 outage)
 
 Ops froze at about 11:57 on 4 Dec. Each Hotspot heartbeat asked "which sites got a session count in the last 50 s?" with `received_at > now() - 50 s`. No index starts with `received_at`, so every heartbeat read all of `site_session_counts` (~140 MB). On the free tier's throttled disk that took 90+ seconds. It runs inside the async `/monitoring/ingest` route, so it froze every other request too. The query now probes each site through `idx_site_session_counts_site_time` (~70 blocks instead of ~17,000). No migration.

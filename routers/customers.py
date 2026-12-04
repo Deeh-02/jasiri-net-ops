@@ -2,6 +2,7 @@ from datetime import date
 from typing import Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
 from db import customers as db
@@ -97,14 +98,19 @@ async def import_file(
     current_user: dict = Depends(require_broadcast_access),
 ):
     """Dry run unless commit=true: the same call, so what the preview showed is
-    exactly what a commit does."""
+    exactly what a commit does. Only the upload is read here; the database
+    work runs in a thread, so a big import can't stop the rest of the app."""
+    content = await file.read(MAX_UPLOAD_BYTES + 1)
+    return await run_in_threadpool(_import, router_id, commit, file.filename, content)
+
+
+def _import(router_id, commit, filename, content):
     if not db.router_exists(router_id):
         raise HTTPException(status_code=400, detail="Unknown router")
-    content = await file.read(MAX_UPLOAD_BYTES + 1)
     if len(content) > MAX_UPLOAD_BYTES:
         raise HTTPException(status_code=400, detail="That file is over 5 MB — is it the right one?")
     try:
-        parsed = parse_customer_file(file.filename, content)
+        parsed = parse_customer_file(filename, content)
     except ImportFileError as e:
         raise HTTPException(status_code=400, detail=str(e))
     counts = db.import_customers(router_id, parsed["customers"], commit)
