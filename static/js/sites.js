@@ -2,6 +2,7 @@ import {
     can, authHeaders, showMessage, editIconSvg, deleteIconSvg,
     registerAppShownHandler, registerCmdkProvider, showView, registerRoute, confirmDialog, showEmptyIfNone
 } from "./common.js";
+import { showPppLogins } from "./ppp-logins.js";
 
 let locationsCache = [];
 let editSiteId = null;
@@ -184,5 +185,8 @@ export function initSites() {
         },
     });
 
-    registerRoute("sites", () => showView("view-sites"));
+    registerRoute("sites", () => {
+        showView("view-sites");
+        showPppLogins();          // the PPPoE logins panel, for those who may manage them
+    });
 }

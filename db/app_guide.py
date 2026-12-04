@@ -131,6 +131,13 @@ GUIDES = [
                "Fill in the site name, contact person, phone number and address (optional).",
                "Click Add Site or Save Changes."]},
 
+    {"id": "ppp_logins", "title": "Create or change a site's PPPoE login",
+     "words": "pppoe login password secret create new login change password profile disconnect site router ccr2004 freeispradius radius",
+     "where": ("Hotspot", "Hotspot Sites"), "needs": [("sites", "manage_pppoe")],
+     "steps": ["Go to Hotspot → Hotspot Sites and scroll to PPPoE logins.",
+               "Click + New login, or the pencil on a login to change its name, password, profile or switch it off.",
+               "Click Show to see a login's password; Disconnect drops a site so it logs in again.",
+               "Type the same login and password into the site's own router. Sites listed as online through FreeISPRadius need a login here before RADIUS is switched off."]},
     {"id": "site_status", "title": "Check which sites are up or down",
      "words": "site status down offline online up network status hotspot status needs attention uptime",
      "where": ("Hotspot", "Hotspot Status"), "needs": [("sites", "view_status")],

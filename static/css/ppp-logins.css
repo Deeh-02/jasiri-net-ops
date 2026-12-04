@@ -1,0 +1,67 @@
+/* Hotspot Sites > PPPoE logins (static/js/ppp-logins.js). */
+
+.ppp-panel { margin-top: 40px; }
+.ppp-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.ppp-head .section-title { margin: 0; }
+.ppp-head .section-title span { color: var(--accent); }
+.ppp-panel .page-subtitle { margin-bottom: 16px; }
+.ppp-search { flex: 0 1 260px; }
+.ppp-search .control { width: 100%; }
+
+/* Sites still logging in through FreeISPRadius. */
+.ppp-radius {
+    border: 1px solid var(--warn);
+    border-radius: var(--radius-sm, 10px);
+    background: var(--surface-2);
+    padding: 12px 14px;
+    margin-bottom: 16px;
+    font-size: 14px;
+    line-height: 1.5;
+}
+.ppp-radius strong { color: var(--warn); }
+.ppp-radius ul { margin: 8px 0 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 6px; }
+.ppp-radius button {
+    font: inherit; font-size: 13px; cursor: pointer;
+    border: 1px solid var(--border); border-radius: 999px; padding: 3px 10px;
+    background: var(--surface); color: var(--text);
+}
+.ppp-radius button:hover { border-color: var(--accent); }
+
+.ppp-name { font-weight: 600; }
+.ppp-comment { display: block; color: var(--text-faint); font-size: 12px; font-weight: 400; }
+.ppp-pw { display: inline-flex; align-items: center; gap: 8px; }
+.ppp-pw code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; color: var(--text); }
+.ppp-pw .ppp-dots { color: var(--text-faint); letter-spacing: 2px; }
+.ppp-link {
+    font: inherit; font-size: 13px; cursor: pointer; padding: 0;
+    background: none; border: 0; color: var(--accent);
+}
+.ppp-link:hover { text-decoration: underline; }
+.ppp-link:disabled { color: var(--text-faint); cursor: default; text-decoration: none; }
+
+.ppp-state { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.ppp-state::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--text-faint); }
+.ppp-state.is-online::before { background: var(--accent); }
+.ppp-state.is-off { color: var(--text-dim); }
+.ppp-state.is-off::before { background: var(--danger); }
+.ppp-state-sub { display: block; color: var(--text-faint); font-size: 12px; }
+.ppp-actions { display: flex; gap: 12px; align-items: center; white-space: nowrap; }
+
+.ppp-changes { margin-top: 16px; font-size: 13.5px; }
+.ppp-changes summary { cursor: pointer; color: var(--text-dim); }
+.ppp-changes ul { margin: 10px 0 0; padding: 0; list-style: none; display: grid; gap: 6px; }
+.ppp-changes li { color: var(--text-soft); }
+.ppp-changes time { color: var(--text-faint); margin-right: 6px; }
+
+/* The dialog. */
+.ppp-field { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--text-dim); }
+.ppp-pw-row { display: flex; gap: 8px; }
+.ppp-pw-row input { flex: 1; min-width: 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.ppp-pw-row button { white-space: nowrap; }
+.ppp-hint { margin: -4px 0 0; color: var(--text-faint); font-size: 12.5px; }
+.ppp-hint:empty { display: none; }
+
+@media (max-width: 720px) {
+    .ppp-search { flex: 1 1 100%; }
+    .ppp-head { flex-wrap: wrap; }
+}

@@ -1,0 +1,172 @@
+"""The CCR2004's PPPoE logins, through RouterOS's REST API (Hotspot Sites >
+PPPoE logins; owner's call 2026-12-04, leaving FreeISPRadius).
+
+PPPoE ONLY. RouterOS can't limit a login to /ppp (a write login can change
+anything on the router), so this module is the limit: every call goes
+through _call(), which refuses any method and path not in ALLOWED. Secrets
+are read, created and edited, never deleted (disabling is the "remove");
+active sessions are read and disconnected; profiles are only read.
+
+Settings (Render environment, never in the repo):
+  PPP_ROUTER_URL           e.g. https://102.204.196.154:8443 (the CCR2116's
+                           public IP, forwarded to the CCR2004's www-ssl)
+  PPP_ROUTER_USER          the router user made for Ops
+  PPP_ROUTER_PASSWORD
+  PPP_ROUTER_CERT_SHA256   the router certificate's SHA-256 fingerprint. The
+                           certificate is self-signed, so this pin is what
+                           proves Ops is talking to the CCR2004 and not
+                           handing the router password to someone else.
+                           Required: without it nothing is sent.
+"""
+import os
+import re
+import warnings
+
+import requests
+import urllib3
+from requests.adapters import HTTPAdapter
+
+ROUTER_NAME = "CCR2004"
+TIMEOUT = (5, 15)                    # connect, read (seconds)
+
+# (method, path under /rest/) — nothing else is ever sent.
+_ID = r"\*[0-9A-Fa-f]+"
+ALLOWED = (
+    ("GET", re.compile(r"ppp/(secret|active|profile)")),
+    ("PUT", re.compile(r"ppp/secret")),
+    ("PATCH", re.compile(rf"ppp/secret/{_ID}")),
+    ("DELETE", re.compile(rf"ppp/active/{_ID}")),
+)
+# The secret fields Ops may set. Anything else (routes, local-address, ...)
+# stays as it is on the router.
+SETTABLE = {"name", "password", "profile", "service", "disabled", "comment"}
+
+
+class PppRouterNotSetUp(Exception):
+    """A PPP_ROUTER_* setting is missing."""
+
+
+class PppRouterError(Exception):
+    """The router refused, or couldn't be reached. str() is a plain sentence."""
+
+    def __init__(self, message, status=None):
+        super().__init__(message)
+        self.status = status
+
+
+class NotAllowed(Exception):
+    """A call outside the PPPoE allow-list. A bug, never a user error."""
+
+
+def allowed(method, path):
+    return any(m == method and pattern.fullmatch(path) for m, pattern in ALLOWED)
+
+
+def _settings():
+    names = ("PPP_ROUTER_URL", "PPP_ROUTER_USER", "PPP_ROUTER_PASSWORD", "PPP_ROUTER_CERT_SHA256")
+    values = {name: (os.environ.get(name) or "").strip() for name in names}
+    missing = [name for name, value in values.items() if not value]
+    if missing:
+        raise PppRouterNotSetUp(", ".join(missing))
+    fingerprint = re.sub(r"[^0-9a-f]", "", values["PPP_ROUTER_CERT_SHA256"].lower())
+    if len(fingerprint) != 64:
+        raise PppRouterNotSetUp("PPP_ROUTER_CERT_SHA256 (must be a SHA-256 fingerprint: 64 hex digits)")
+    return values["PPP_ROUTER_URL"].rstrip("/"), values["PPP_ROUTER_USER"], values["PPP_ROUTER_PASSWORD"], fingerprint
+
+
+def configured():
+    try:
+        _settings()
+        return True
+    except PppRouterNotSetUp:
+        return False
+
+
+class _PinnedAdapter(HTTPAdapter):
+    """Accepts the router's self-signed certificate only if its SHA-256
+    fingerprint is the pinned one (urllib3 checks it on every connection)."""
+
+    def __init__(self, fingerprint, **kwargs):
+        self._fingerprint = fingerprint
+        super().__init__(**kwargs)
+
+    def init_poolmanager(self, *args, **kwargs):
+        kwargs["assert_fingerprint"] = self._fingerprint
+        return super().init_poolmanager(*args, **kwargs)
+
+
+def _session(fingerprint):
+    session = requests.Session()
+    session.mount("https://", _PinnedAdapter(fingerprint))
+    return session
+
+
+def _call(method, path, body=None, params=None):
+    if not allowed(method, path):
+        raise NotAllowed(f"{method} {path}")
+    base, user, password, fingerprint = _settings()
+    if not base.startswith("https://"):
+        raise PppRouterNotSetUp("PPP_ROUTER_URL (must start with https://)")
+    try:
+        with warnings.catch_warnings():
+            # verify=False: the certificate is self-signed; the fingerprint pin
+            # above is the check instead, and it is stricter than a CA.
+            warnings.simplefilter("ignore", urllib3.exceptions.InsecureRequestWarning)
+            response = _session(fingerprint).request(
+                method, f"{base}/rest/{path}", json=body, params=params, auth=(user, password),
+                timeout=TIMEOUT, verify=False)
+    except requests.exceptions.SSLError:
+        raise PppRouterError("The router's certificate isn't the pinned one (PPP_ROUTER_CERT_SHA256), so nothing was sent.")
+    except requests.exceptions.RequestException:
+        raise PppRouterError(f"Can't reach the {ROUTER_NAME}. Check it's up and the port forward on the CCR2116.")
+    if response.status_code == 401:
+        raise PppRouterError(f"The {ROUTER_NAME} refused Ops's login (PPP_ROUTER_USER / PPP_ROUTER_PASSWORD).", 401)
+    if response.status_code >= 400:
+        try:
+            detail = response.json().get("detail") or response.json().get("message")
+        except ValueError:
+            detail = None
+        raise PppRouterError(f"The {ROUTER_NAME} said: {detail or f'error {response.status_code}'}", response.status_code)
+    return response.json() if response.content else None
+
+
+# ---- What Ops does ----
+
+def secrets(with_passwords=False):
+    fields = ".id,name,profile,service,disabled,comment,last-logged-out,last-caller-id"
+    return _call("GET", "ppp/secret", params={".proplist": fields + (",password" if with_passwords else "")}) or []
+
+
+def secret_password(secret_id):
+    for secret in _call("GET", "ppp/secret", params={".proplist": ".id,name,password"}) or []:
+        if secret.get(".id") == secret_id:
+            return secret
+    return None
+
+
+def active():
+    return _call("GET", "ppp/active", params={".proplist": ".id,name,service,address,uptime,caller-id,radius"}) or []
+
+
+def profiles():
+    return [p.get("name") for p in (_call("GET", "ppp/profile", params={".proplist": "name"}) or []) if p.get("name")]
+
+
+def create_secret(fields):
+    _check_fields(fields)
+    return _call("PUT", "ppp/secret", body=fields)
+
+
+def update_secret(secret_id, fields):
+    _check_fields(fields)
+    return _call("PATCH", f"ppp/secret/{secret_id}", body=fields)
+
+
+def disconnect(active_id):
+    return _call("DELETE", f"ppp/active/{active_id}")
+
+
+def _check_fields(fields):
+    unknown = set(fields) - SETTABLE
+    if unknown:
+        raise NotAllowed(f"secret fields {sorted(unknown)}")

@@ -39,6 +39,39 @@
         </div>
     </div>
 
+    <!-- Hotspot Sites > PPPoE logins: create or change one /ppp secret on the
+         CCR2004 (static/js/ppp-logins.js). -->
+    <div class="modal-overlay" id="ppp-overlay" hidden>
+        <div class="modal-box">
+            <h3 id="ppp-form-title">New PPPoE login</h3>
+            <form id="ppp-form" class="panel-form" autocomplete="off">
+                <label class="ppp-field"><span>Login name</span>
+                    <input type="text" id="ppp-name" maxlength="64" spellcheck="false" required>
+                </label>
+                <label class="ppp-field"><span>Password</span>
+                    <span class="ppp-pw-row">
+                        <input type="text" id="ppp-password" maxlength="64" spellcheck="false">
+                        <button type="button" class="btn-secondary" id="ppp-generate">New password</button>
+                    </span>
+                </label>
+                <p class="ppp-hint" id="ppp-password-hint"></p>
+                <label class="ppp-field"><span>Profile</span>
+                    <select id="ppp-profile" required></select>
+                </label>
+                <label class="checkbox-row"><input type="checkbox" id="ppp-enabled" checked> Switched on</label>
+                <label class="checkbox-row" id="ppp-disconnect-row" hidden>
+                    <input type="checkbox" id="ppp-disconnect">
+                    Disconnect now, so the change applies at once (the site drops for a few seconds)
+                </label>
+                <div class="modal-actions">
+                    <button type="button" id="ppp-cancel" class="btn-secondary">Cancel</button>
+                    <button type="submit" id="ppp-save" class="btn-primary">Save</button>
+                </div>
+            </form>
+            <div class="form-msg" id="ppp-msg"></div>
+        </div>
+    </div>
+
     <section class="view" id="view-sites" hidden>
         <div class="page-header-row">
             <h1 class="page-title">Hotspot <span>Sites</span></h1>
@@ -61,4 +94,42 @@
                 <tbody id="sites-rows" data-skeleton="5"></tbody>
             </table>
         </div>
+
+        <!-- The CCR2004's /ppp secrets, read live from the router (never kept
+             in Ops). Needs Roles > Sites > Manage PPPoE Logins. -->
+        <section class="ppp-panel" id="ppp-panel" hidden>
+            <div class="ppp-head">
+                <h2 class="section-title">PPPoE <span>logins</span></h2>
+                <button type="button" id="ppp-new-btn" class="header-sub-link">+ New login</button>
+            </div>
+            <p class="page-subtitle">Every PPPoE login on the CCR2004, read live from the router. Changes go straight to it.</p>
+            <div class="ppp-radius" id="ppp-radius" hidden></div>
+            <div class="toolbar">
+                <label class="toolbar-field ppp-search"><span>Search</span>
+                    <input type="search" class="control" id="ppp-search" placeholder="Login, site or profile">
+                </label>
+                <label class="toolbar-field"><span>Show</span>
+                    <select class="control" id="ppp-filter">
+                        <option value="">All</option>
+                        <option value="online">Online</option>
+                        <option value="offline">Offline</option>
+                        <option value="disabled">Switched off</option>
+                    </select>
+                </label>
+                <span class="toolbar-count" id="ppp-count"></span>
+                <div class="toolbar-end"><button type="button" class="btn-secondary" id="ppp-refresh">Refresh</button></div>
+            </div>
+            <div class="table-scroll table-compact">
+                <table id="ppp-table">
+                    <thead>
+                        <tr><th>Login</th><th>Password</th><th>Profile</th><th>Site</th><th>Status</th><th>Actions</th></tr>
+                    </thead>
+                    <tbody id="ppp-rows" data-skeleton="6"></tbody>
+                </table>
+            </div>
+            <details class="ppp-changes">
+                <summary>Recent changes</summary>
+                <ul id="ppp-changes"></ul>
+            </details>
+        </section>
     </section>

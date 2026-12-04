@@ -1,0 +1,280 @@
+"""Hotspot Sites > PPPoE logins (db/ppp_router.py, db/ppp_logins.py,
+routers/ppp_logins.py). The router client may only touch /ppp, only over
+HTTPS to the pinned certificate; the change log never holds a password; a
+rename carries the site's monitoring with it. No database and no router: a
+local HTTPS server stands in for the CCR2004. Run from the repo root:
+  venv/bin/python -m unittest tests.test_ppp_logins -v
+"""
+import datetime
+import hashlib
+import ipaddress
+import json
+import os
+import ssl
+import tempfile
+import threading
+import unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from unittest import mock
+
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import NameOID
+from fastapi import HTTPException
+
+from db import ppp_logins as logins
+from db import ppp_router as router
+from routers import ppp_logins as api
+
+SECRETS = [
+    {".id": "*1", "name": "Kwamlima", "profile": "Jasiri 10mbps", "service": "pppoe", "disabled": "false"},
+    {".id": "*2", "name": "ACK", "profile": "php", "service": "pppoe", "disabled": "true", "comment": "school"},
+    {".id": "*3", "name": "Maji_Hotspot", "profile": "Jasiri 5mbps", "service": "pppoe", "disabled": "false",
+     "last-logged-out": "2026-12-03 10:00:00"},
+]
+ACTIVE = [
+    {".id": "*A", "name": "Kwamlima", "address": "192.168.185.21", "uptime": "1d2h", "radius": "false"},
+    {".id": "*B", "name": "Stima_Hotspot", "address": "192.168.185.84", "uptime": "3h", "radius": "true"},
+]
+SITES = {"Kwamlima": {"id": 4, "name": "Kwa Mlima"}, "Stima_Hotspot": {"id": 9, "name": "Stima"}}
+
+
+class AllowList(unittest.TestCase):
+    def test_only_ppp_paths_and_methods(self):
+        for method, path in (("GET", "ppp/secret"), ("GET", "ppp/active"), ("GET", "ppp/profile"),
+                             ("PUT", "ppp/secret"), ("PATCH", "ppp/secret/*1A"), ("DELETE", "ppp/active/*2F")):
+            self.assertTrue(router.allowed(method, path), (method, path))
+        for method, path in (("GET", "ip/firewall/filter"), ("POST", "system/script/run"),
+                             ("DELETE", "ppp/secret/*1A"), ("PATCH", "ppp/profile/*1"),
+                             ("PUT", "ppp/active"), ("GET", "ppp/secret/../../system/reboot"),
+                             ("PATCH", "ppp/secret/*1A/extra"), ("GET", "user")):
+            self.assertFalse(router.allowed(method, path), (method, path))
+
+    def test_a_call_outside_it_is_refused_before_anything_is_sent(self):
+        with mock.patch.object(router, "_settings") as settings, mock.patch.object(router.requests, "Session") as session:
+            with self.assertRaises(router.NotAllowed):
+                router._call("POST", "system/reboot")
+        settings.assert_not_called()
+        session.assert_not_called()
+
+    def test_only_the_login_fields_can_be_set(self):
+        with self.assertRaises(router.NotAllowed):
+            router.update_secret("*1", {"password": "x", "local-address": "10.0.0.1"})
+
+
+class Settings(unittest.TestCase):
+    GOOD = {"PPP_ROUTER_URL": "https://203.0.113.5:8443", "PPP_ROUTER_USER": "ops",
+            "PPP_ROUTER_PASSWORD": "secret", "PPP_ROUTER_CERT_SHA256": "AB:" * 31 + "AB"}
+
+    def test_every_setting_is_required(self):
+        for missing in self.GOOD:
+            env = {k: v for k, v in self.GOOD.items() if k != missing}
+            with mock.patch.dict(os.environ, env, clear=True), self.assertRaises(router.PppRouterNotSetUp) as caught:
+                router._settings()
+            self.assertIn(missing, str(caught.exception))
+
+    def test_the_pin_must_be_a_sha256(self):
+        with mock.patch.dict(os.environ, {**self.GOOD, "PPP_ROUTER_CERT_SHA256": "abcd"}, clear=True), \
+                self.assertRaises(router.PppRouterNotSetUp):
+            router._settings()
+
+    def test_plain_http_is_refused(self):
+        with mock.patch.dict(os.environ, {**self.GOOD, "PPP_ROUTER_URL": "http://203.0.113.5"}, clear=True), \
+                self.assertRaises(router.PppRouterNotSetUp):
+            router.secrets()
+
+
+def self_signed_certificate(directory):
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "ccr2004-test")])
+    now = datetime.datetime.now(datetime.timezone.utc)
+    cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
+            .serial_number(x509.random_serial_number()).not_valid_before(now - datetime.timedelta(days=1))
+            .not_valid_after(now + datetime.timedelta(days=1))
+            .add_extension(x509.SubjectAlternativeName([x509.IPAddress(ipaddress.ip_address("127.0.0.1"))]), False)
+            .sign(key, hashes.SHA256()))
+    cert_path, key_path = os.path.join(directory, "cert.pem"), os.path.join(directory, "key.pem")
+    with open(cert_path, "wb") as f:
+        f.write(cert.public_bytes(serialization.Encoding.PEM))
+    with open(key_path, "wb") as f:
+        f.write(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                  serialization.NoEncryption()))
+    return cert_path, key_path, hashlib.sha256(cert.public_bytes(serialization.Encoding.DER)).hexdigest()
+
+
+class FakeRouter(BaseHTTPRequestHandler):
+    seen = []
+
+    def do_GET(self):
+        FakeRouter.seen.append((self.path, self.headers.get("authorization")))
+        body = json.dumps(SECRETS).encode()
+        self.send_response(200)
+        self.send_header("content-type", "application/json")
+        self.send_header("content-length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
+class CertificatePin(unittest.TestCase):
+    """Against a real local HTTPS server with a self-signed certificate."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cert, key, cls.fingerprint = self_signed_certificate(cls.tmp.name)
+        cls.server = HTTPServer(("127.0.0.1", 0), FakeRouter)
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(cert, key)
+        cls.server.socket = context.wrap_socket(cls.server.socket, server_side=True)
+        cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
+        cls.thread.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+        cls.server.server_close()
+        cls.tmp.cleanup()
+
+    def env(self, fingerprint):
+        return {"PPP_ROUTER_URL": f"https://127.0.0.1:{self.server.server_port}", "PPP_ROUTER_USER": "ops",
+                "PPP_ROUTER_PASSWORD": "pw", "PPP_ROUTER_CERT_SHA256": fingerprint}
+
+    def test_the_pinned_certificate_is_accepted(self):
+        FakeRouter.seen.clear()
+        with mock.patch.dict(os.environ, self.env(self.fingerprint), clear=True):
+            self.assertEqual([s["name"] for s in router.secrets()], ["Kwamlima", "ACK", "Maji_Hotspot"])
+        path, auth = FakeRouter.seen[0]
+        self.assertTrue(path.startswith("/rest/ppp/secret?"))
+        self.assertNotIn("password", path)               # the list never asks for passwords
+        self.assertTrue(auth.startswith("Basic "))
+
+    def test_any_other_certificate_gets_nothing(self):
+        FakeRouter.seen.clear()
+        wrong = "00" * 32
+        with mock.patch.dict(os.environ, self.env(wrong), clear=True), self.assertRaises(router.PppRouterError) as caught:
+            router.secrets()
+        self.assertIn("certificate", str(caught.exception))
+        self.assertEqual(FakeRouter.seen, [])            # no request, so no password, reached the server
+
+
+class Merge(unittest.TestCase):
+    def test_rows_status_and_sites(self):
+        rows, on_radius = logins.merge(SECRETS, ACTIVE, SITES)
+        by = {r["name"]: r for r in rows}
+        self.assertEqual([r["name"] for r in rows], ["ACK", "Kwamlima", "Maji_Hotspot"])
+        self.assertTrue(by["Kwamlima"]["online"])
+        self.assertEqual((by["Kwamlima"]["address"], by["Kwamlima"]["site"]["name"]), ("192.168.185.21", "Kwa Mlima"))
+        self.assertTrue(by["ACK"]["disabled"])
+        self.assertFalse(by["Maji_Hotspot"]["online"])
+        self.assertIsNone(by["Maji_Hotspot"]["site"])
+        self.assertNotIn("password", by["Kwamlima"])
+
+    def test_sessions_with_no_local_login_are_on_radius(self):
+        _, on_radius = logins.merge(SECRETS, ACTIVE, SITES)
+        self.assertEqual([(r["name"], r["site"]["name"]) for r in on_radius], [("Stima_Hotspot", "Stima")])
+
+    def test_a_radius_session_counts_even_with_a_local_login(self):
+        _, on_radius = logins.merge(SECRETS, [{**ACTIVE[0], "radius": "true"}], SITES)
+        self.assertEqual([r["name"] for r in on_radius], ["Kwamlima"])
+
+
+class Changes(unittest.TestCase):
+    def setUp(self):
+        self.router = mock.patch.multiple(
+            logins.router, secrets=mock.DEFAULT, active=mock.DEFAULT, update_secret=mock.DEFAULT,
+            create_secret=mock.DEFAULT, disconnect=mock.DEFAULT).start()
+        self.router["secrets"].return_value = SECRETS
+        self.router["active"].return_value = ACTIVE
+        self.log = mock.patch.object(logins, "_log").start()
+        self.rename_site = mock.patch.object(logins, "_rename_site", return_value=True).start()
+
+    def tearDown(self):
+        mock.patch.stopall()
+
+    def logged(self):
+        return [(c.args[1], c.args[2], *(c.args[3:] or [None])) for c in self.log.call_args_list]
+
+    def test_a_rename_moves_the_sites_monitoring_with_it(self):
+        result = logins.update(7, "*1", name="KwaMlima_Hotspot")
+        self.router["update_secret"].assert_called_once_with("*1", {"name": "KwaMlima_Hotspot"})
+        self.rename_site.assert_called_once_with("Kwamlima", "KwaMlima_Hotspot")
+        self.assertEqual(self.logged(), [("KwaMlima_Hotspot", "renamed",
+                                          {"from": "Kwamlima", "to": "KwaMlima_Hotspot", "site_followed": True})])
+        self.assertEqual(result["changed"], ["renamed"])
+
+    def test_only_what_changed_is_sent_and_no_password_is_logged(self):
+        logins.update(7, "*1", password="n3wPass99", profile="Jasiri 10mbps", disabled=False)
+        self.router["update_secret"].assert_called_once_with("*1", {"password": "n3wPass99"})
+        self.assertEqual(self.logged(), [("Kwamlima", "password", {})])
+        self.assertNotIn("n3wPass99", repr(self.log.call_args_list))
+
+    def test_switch_off_and_disconnect_now(self):
+        result = logins.update(7, "*1", disabled=True, disconnect_now=True)
+        self.router["update_secret"].assert_called_once_with("*1", {"disabled": "true"})
+        self.router["disconnect"].assert_called_once_with("*A")
+        self.assertEqual(result["changed"], ["disabled", "disconnected"])
+
+    def test_nothing_changed_sends_nothing(self):
+        self.assertEqual(logins.update(7, "*1", profile="Jasiri 10mbps")["changed"], [])
+        self.router["update_secret"].assert_not_called()
+
+    def test_a_login_gone_from_the_router(self):
+        with self.assertRaises(logins.LoginError):
+            logins.update(7, "*99", password="abcd1234")
+
+    def test_create_checks_name_password_and_duplicates(self):
+        logins.create(7, "Garage2_Hotspot", "Xy7kPq2mR4tw", "Jasiri 5mbps")
+        self.router["create_secret"].assert_called_once_with(
+            {"name": "Garage2_Hotspot", "password": "Xy7kPq2mR4tw", "profile": "Jasiri 5mbps",
+             "service": "pppoe", "disabled": "false"})
+        self.assertEqual(self.logged(), [("Garage2_Hotspot", "created", {"profile": "Jasiri 5mbps", "disabled": False})])
+        for name, password, profile in (("ACK", "abcd1234", "php"), ("has space", "abcd1234", "php"),
+                                        ("Ok_Name", "a b", "php"), ("Ok_Name", "abcd1234", "")):
+            with self.assertRaises(logins.LoginError):
+                logins.create(7, name, password, profile)
+
+    def test_disconnect_needs_the_login_online(self):
+        logins.disconnect(7, "Kwamlima")
+        self.router["disconnect"].assert_called_once_with("*A")
+        with self.assertRaises(logins.LoginError):
+            logins.disconnect(7, "Maji_Hotspot")
+
+
+class ChangeLog(unittest.TestCase):
+    def test_a_password_can_never_be_written_to_it(self):
+        with self.assertRaises(AssertionError):
+            logins._log(7, "ACK", "password", {"password": "oops"})
+
+
+class Routes(unittest.TestCase):
+    def test_everything_needs_manage_pppoe(self):
+        with mock.patch("routers.ppp_logins.user_has_permission", return_value=False) as check, \
+                self.assertRaises(HTTPException) as caught:
+            api.require_ppp_manager({"id": 2, "role": "technician", "role_id": 1})
+        self.assertEqual(caught.exception.status_code, 403)
+        check.assert_called_once_with(mock.ANY, "sites", "manage_pppoe")
+
+    def test_router_and_input_problems_are_plain_answers(self):
+        for error, status in ((router.PppRouterNotSetUp("PPP_ROUTER_URL"), 503),
+                              (router.PppRouterError("Can't reach the CCR2004."), 502),
+                              (logins.LoginError("Pick a profile."), 400)):
+            def fail():
+                raise error
+            with self.assertRaises(HTTPException) as caught:
+                api._run(fail)
+            self.assertEqual(caught.exception.status_code, status)
+
+    def test_secret_ids(self):
+        self.assertEqual(api._secret_id("1A"), "*1A")
+        self.assertEqual(api._secret_id("*2f"), "*2f")
+        for bad in ("", "zz", "1A/../x", "123456789"):
+            with self.assertRaises(HTTPException):
+                api._secret_id(bad)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -9,6 +9,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from db.connection import DatabaseBusy
 
 from routers import auth, permissions, sites, batteries, users, inventory, monitoring, notifications, customers, chat, network, olt, activity, home, finance
+from routers import ppp_logins
 from network_health import router as network_health
 
 app = FastAPI()
@@ -65,6 +66,7 @@ app.include_router(olt.router)
 app.include_router(activity.router)
 app.include_router(home.router)
 app.include_router(finance.router)
+app.include_router(ppp_logins.router)
 app.include_router(network_health.router)
 
 @app.get("/")
