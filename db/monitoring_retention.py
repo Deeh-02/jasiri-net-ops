@@ -2,7 +2,7 @@ import logging
 import threading
 import time
 from datetime import timedelta
-from db.connection import db_cursor
+from db.connection import db_cursor, time_limit
 
 log = logging.getLogger(__name__)
 
@@ -116,7 +116,10 @@ def run_if_due():
         return
     try:
         _last_run = time.monotonic()
-        result = roll_up_and_trim()
+        # Its deletes take seconds on a good day and ran to 97 s on a slow
+        # one (pg_stat_statements, 4 Dec): past the usual 15 s limit.
+        with time_limit(300):
+            result = roll_up_and_trim()
         if any(t["raw_rows"] for t in result.values()):
             log.info("monitoring retention: %s", result)
     except Exception:

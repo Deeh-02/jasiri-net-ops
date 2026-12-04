@@ -27,7 +27,7 @@ class FakeStore:
         self.ont_received = NOW - timedelta(minutes=10)
 
     @contextmanager
-    def transaction(self):
+    def transaction(self, time_limit_seconds=None):
         yield None
 
     def now_utc(self):

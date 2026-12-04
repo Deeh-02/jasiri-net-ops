@@ -1,6 +1,12 @@
+import logging
+
+import psycopg2
+import psycopg2.errors
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
+
+from db.connection import DatabaseBusy
 
 from routers import auth, permissions, sites, batteries, users, inventory, monitoring, notifications, customers, chat, network, olt, activity, home, finance
 from network_health import router as network_health
@@ -19,6 +25,27 @@ async def no_cache_static(request, call_next):
     if request.url.path.startswith("/static/"):
         response.headers["Cache-Control"] = "no-cache"
     return response
+
+
+# A busy or slow database answers 503 with a plain sentence the pages show,
+# instead of a hang or a bare 500 (2026-12-04 outage; see db/connection.py).
+log = logging.getLogger("main")
+
+
+@app.exception_handler(DatabaseBusy)
+def database_busy(request, exc):
+    return JSONResponse(status_code=503, content={"detail": "The database is busy right now. Try again in a moment."})
+
+
+@app.exception_handler(psycopg2.OperationalError)
+def database_unavailable(request, exc):
+    if isinstance(exc, psycopg2.errors.QueryCanceled):
+        log.warning("query stopped by the time limit: %s %s", request.method, request.url.path)
+        detail = "That took too long and was stopped. Try again in a moment."
+    else:
+        log.error("database unreachable: %s %s: %s", request.method, request.url.path, str(exc).strip())
+        detail = "The database can't be reached right now. Try again in a moment."
+    return JSONResponse(status_code=503, content={"detail": detail})
 
 
 app.mount("/static", StaticFiles(directory="static"), name="static")

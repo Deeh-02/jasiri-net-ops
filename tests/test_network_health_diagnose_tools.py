@@ -182,7 +182,7 @@ class Inputs(unittest.TestCase):
 
 
 class FakeStore:
-    def transaction(self):
+    def transaction(self, time_limit_seconds=None):
         return nullcontext(None)
 
     def __init__(self):

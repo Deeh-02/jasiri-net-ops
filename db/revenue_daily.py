@@ -26,7 +26,7 @@ from datetime import date, timedelta
 
 from psycopg2.extras import execute_values
 
-from db.connection import db_cursor, now_eat
+from db.connection import db_cursor, now_eat, time_limit
 
 log = logging.getLogger(__name__)
 
@@ -196,10 +196,11 @@ def run_if_due():
         if time.monotonic() - _last_run < REFRESH_EVERY_SECONDS:
             return
         _last_run = time.monotonic()
-        refresh()
-        # Judge yesterday against the numbers just written (never raises).
         from db import revenue_alerts
-        revenue_alerts.store_day()
+        with time_limit(120):          # rebuilds days of rollups: past the usual 15 s limit
+            refresh()
+            # Judge yesterday against the numbers just written (never raises).
+            revenue_alerts.store_day()
     except Exception:
         log.exception("revenue refresh failed")
     finally:
@@ -265,4 +266,5 @@ def _main():
 
 
 if __name__ == "__main__":
-    _main()
+    with time_limit(1800):             # run by hand: a backfill may take minutes
+        _main()

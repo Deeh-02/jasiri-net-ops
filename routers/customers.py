@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 
 from db import customers as db
 from db import onu_links
+from db.connection import time_limit
 from db.customer_import import ImportFileError, normalize_phone, parse_customer_file
 from routers.auth import get_current_user
 from routers.permissions import user_has_permission
@@ -113,7 +114,8 @@ def _import(router_id, commit, filename, content):
         parsed = parse_customer_file(filename, content)
     except ImportFileError as e:
         raise HTTPException(status_code=400, detail=str(e))
-    counts = db.import_customers(router_id, parsed["customers"], commit)
+    with time_limit(120):              # a whole router's customer list in one go
+        counts = db.import_customers(router_id, parsed["customers"], commit)
     return {
         **counts,
         "committed": commit,
