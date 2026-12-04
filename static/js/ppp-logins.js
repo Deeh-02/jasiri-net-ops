@@ -1,5 +1,5 @@
 import {
-    can, authHeaders, editIconSvg, confirmDialog, showMessage, timeAgo, stateRow, skeletonRows,
+    can, authHeaders, confirmDialog, showMessage, timeAgo, stateRow, skeletonRows,
     showView, registerRoute, navigate,
 } from "./common.js";
 
@@ -10,7 +10,7 @@ import {
 // cell. Expiry: Ops switches a login off and disconnects it when its date
 // passes; a later date switches it back on.
 
-const COLS = 7;
+const COLS = 5;
 const DAY_MS = 24 * 3600 * 1000;
 // No 0/O, 1/l/I: a technician types the password into the site's own router.
 const PASSWORD_CHARS = "ABCDEFGHJKMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
@@ -21,7 +21,8 @@ const ACTION_TEXT = {
     deleted: "deleted", expiry: "changed the expiry of", renewed: "renewed", expired: "expired",
 };
 
-const state = { data: null, editing: null, loading: false };
+const state = { data: null, editing: null, viewing: null, loading: false };
+const DOTS = `<span class="ppp-dots">••••••</span><button type="button" class="ppp-link" data-show>Show</button>`;
 
 function esc(value) {
     return String(value ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -92,17 +93,12 @@ function matches(login, query, filter) {
     return [login.name, login.profile, login.site?.name, login.comment].some(v => (v || "").toLowerCase().includes(query));
 }
 
+// One word in the table; the details are in the login's card.
 function statusCell(login) {
-    if (login.expired && login.disabled) {
-        return `<span class="ppp-state is-off">Expired</span><span class="ppp-state-sub">switched off by Ops</span>`;
-    }
-    if (login.disabled) {
-        return `<span class="ppp-state is-off">Switched off</span>${login.online ? `<span class="ppp-state-sub">still connected</span>` : ""}`;
-    }
-    if (login.online) {
-        return `<span class="ppp-state is-online">Online</span><span class="ppp-state-sub">${esc(login.uptime || "")}${login.address ? ` · ${esc(login.address)}` : ""}</span>`;
-    }
-    return `<span class="ppp-state">Offline</span>${login.last_logged_out ? `<span class="ppp-state-sub">last seen ${esc(login.last_logged_out)}</span>` : ""}`;
+    if (login.expired && login.disabled) return `<span class="ppp-state is-off">Expired</span>`;
+    if (login.disabled) return `<span class="ppp-state is-off">Switched off</span>`;
+    if (login.online) return `<span class="ppp-state is-online">Online</span>`;
+    return `<span class="ppp-state">Offline</span>`;
 }
 
 function draw() {
@@ -119,17 +115,12 @@ function draw() {
         tbody.innerHTML = stateRow(COLS, "empty", data.logins.length ? "No login matches." : "No PPPoE logins on the router yet.");
     } else {
         tbody.innerHTML = rows.map(l => `
-            <tr data-id="${esc(plainId(l.id))}">
-                <td><span class="ppp-name">${esc(l.name)}</span>${l.comment ? `<span class="ppp-comment">${esc(l.comment)}</span>` : ""}</td>
-                <td><span class="ppp-pw"><span class="ppp-dots">••••••</span><button type="button" class="ppp-link" data-show>Show</button></span></td>
+            <tr class="ppp-row" data-id="${esc(plainId(l.id))}" tabindex="0" title="Open ${esc(l.name)}">
+                <td><span class="ppp-name">${esc(l.name)}</span></td>
                 <td>${esc(l.profile || "—")}</td>
                 <td>${l.site ? esc(l.site.name) : `<span class="ppp-comment">not watched</span>`}</td>
                 <td>${statusCell(l)}</td>
                 <td>${expiresCell(l)}</td>
-                <td><span class="ppp-actions">
-                    <button type="button" class="edit-site-btn" data-edit title="Change ${esc(l.name)}">${editIconSvg()}</button>
-                    ${l.online ? `<button type="button" class="ppp-link" data-disconnect>Disconnect</button>` : ""}
-                </span></td>
             </tr>`).join("");
     }
     drawRadius(data.on_radius);
@@ -154,26 +145,85 @@ function drawRadius(onRadius) {
 
 function drawChanges(changes) {
     $("ppp-changes").innerHTML = changes.length
-        ? changes.map(c => {
-            const what = ACTION_TEXT[c.action] || c.action;
-            const extra = c.action === "renamed" ? ` to ${esc(c.details.to)}`
-                : c.action === "profile" ? ` (${esc(c.details.from || "—")} → ${esc(c.details.to)})`
-                : (c.action === "expiry" || c.action === "renewed") ? ` (${c.details.to ? `until ${esc(nairobiText(c.details.to))}` : "no expiry"})`
-                : c.action === "expired" ? ": switched off and disconnected" : "";
-            const who = c.action === "expired" ? "" : `${esc(c.by || "Someone")} ${what} `;
-            const subject = `<strong>${esc(c.action === "renamed" ? c.details.from : c.login)}</strong>`;
-            return `<li><time datetime="${esc(c.at)}" title="${esc(new Date(c.at).toLocaleString())}">${esc(timeAgo(c.at))}</time>${c.action === "expired" ? `${subject} ${what}` : `${who}${subject}`}${extra}</li>`;
-        }).join("")
+        ? changes.map(changeLine).join("")
         : `<li>No changes made from Ops yet.</li>`;
 }
 
-// ---- Row buttons ----
+function changeLine(c) {
+    const what = ACTION_TEXT[c.action] || c.action;
+    const extra = c.action === "renamed" ? ` to ${esc(c.details.to)}`
+        : c.action === "profile" ? ` (${esc(c.details.from || "—")} → ${esc(c.details.to)})`
+        : (c.action === "expiry" || c.action === "renewed") ? ` (${c.details.to ? `until ${esc(nairobiText(c.details.to))}` : "no expiry"})`
+        : c.action === "expired" ? ": switched off and disconnected" : "";
+    const who = c.action === "expired" ? "" : `${esc(c.by || "Someone")} ${what} `;
+    const subject = `<strong>${esc(c.action === "renamed" ? c.details.from : c.login)}</strong>`;
+    return `<li><time datetime="${esc(c.at)}" title="${esc(new Date(c.at).toLocaleString())}">${esc(timeAgo(c.at))}</time>${c.action === "expired" ? `${subject} ${what}` : `${who}${subject}`}${extra}</li>`;
+}
 
-async function showPassword(row, button) {
+// ---- One login's card ----
+
+function fact(label, value) {
+    return value ? `<dt>${esc(label)}</dt><dd>${value}</dd>` : "";
+}
+
+function openView(login) {
+    state.viewing = login;
+    $("ppp-view-name").textContent = login.name;
+    $("ppp-view-state").innerHTML = statusCell(login);
+    const expires = login.expires_at
+        ? `${esc(nairobiText(login.expires_at))}${login.expired ? " (expired)" : ""}` : "Never";
+    $("ppp-view-facts").innerHTML = [
+        fact("Site", login.site ? esc(login.site.name) : "Not watched on Hotspot Status"),
+        fact("Profile", esc(login.profile || "—")),
+        fact("Expires", expires),
+        login.online ? fact("Up for", esc(login.uptime || "")) : fact("Last seen", esc(login.last_logged_out || "")),
+        login.online ? fact("IP address", esc(login.address || "")) : "",
+        fact("Device", esc(login.caller_id || login.last_caller_id || "")),
+        fact("Service", esc(login.service || "")),
+    ].join("");
+    const pw = $("ppp-view-pw");
+    pw.innerHTML = DOTS;
+    delete pw.dataset.password;
+    $("ppp-view-note").hidden = !login.comment;
+    $("ppp-view-note-text").textContent = login.comment || "";
+    $("ppp-view-disconnect").hidden = !login.online;
+    $("ppp-view-history").innerHTML = `<li>Loading…</li>`;
+    $("ppp-view-overlay").hidden = false;
+    $("ppp-view-close").focus();
+    api(`/hotspot/ppp-logins/changes?login=${encodeURIComponent(login.name)}`)
+        .then(changes => {
+            if (state.viewing !== login) return;
+            $("ppp-view-history").innerHTML = changes.length ? changes.map(changeLine).join("") : `<li>No changes made from Ops yet.</li>`;
+        })
+        .catch(err => { $("ppp-view-history").innerHTML = `<li>${esc(err.message)}</li>`; });
+}
+
+function closeView() {
+    $("ppp-view-overlay").hidden = true;
+    state.viewing = null;
+}
+
+function onViewClick(e) {
+    if (e.target === $("ppp-view-overlay")) return closeView();
+    const button = e.target.closest("button");
+    const login = state.viewing;
+    if (!button || !login) return;
+    const pw = $("ppp-view-pw");
+    if (button.hasAttribute("data-show")) showPassword(login, button);
+    else if (button.hasAttribute("data-copy")) {
+        navigator.clipboard?.writeText(pw.dataset.password || "");
+        button.textContent = "Copied";
+    } else if (button.hasAttribute("data-hide")) {
+        pw.innerHTML = DOTS;
+        delete pw.dataset.password;
+    }
+}
+
+async function showPassword(login, button) {
     button.disabled = true;
     try {
-        const { password } = await api(`/hotspot/ppp-logins/${row.dataset.id}/password`);
-        const cell = button.closest(".ppp-pw");
+        const { password } = await api(`/hotspot/ppp-logins/${plainId(login.id)}/password`);
+        const cell = $("ppp-view-pw");
         cell.innerHTML = `<code>${esc(password)}</code><button type="button" class="ppp-link" data-copy>Copy</button><button type="button" class="ppp-link" data-hide>Hide</button>`;
         cell.dataset.password = password;
     } catch (err) {
@@ -197,21 +247,22 @@ async function disconnectLogin(login) {
     await showPppLogins();
 }
 
-function onTableClick(e) {
+function rowLogin(e) {
     const row = e.target.closest("tr[data-id]");
-    if (!row) return;
-    const login = state.data?.logins.find(l => plainId(l.id) === row.dataset.id);
+    return row ? state.data?.logins.find(l => plainId(l.id) === row.dataset.id) : null;
+}
+
+function onTableClick(e) {
+    const login = rowLogin(e);
+    if (login) openView(login);
+}
+
+function onTableKey(e) {
+    if (e.key !== "Enter" && e.key !== " ") return;
+    const login = rowLogin(e);
     if (!login) return;
-    const button = e.target.closest("button");
-    if (!button) return;
-    if (button.hasAttribute("data-show")) showPassword(row, button);
-    else if (button.hasAttribute("data-copy")) {
-        navigator.clipboard?.writeText(button.closest(".ppp-pw").dataset.password || "");
-        button.textContent = "Copied";
-    } else if (button.hasAttribute("data-hide")) {
-        button.closest(".ppp-pw").outerHTML = `<span class="ppp-pw"><span class="ppp-dots">••••••</span><button type="button" class="ppp-link" data-show>Show</button></span>`;
-    } else if (button.hasAttribute("data-edit")) openForm(login);
-    else if (button.hasAttribute("data-disconnect")) disconnectLogin(login);
+    e.preventDefault();
+    openView(login);
 }
 
 // ---- The dialog ----
@@ -312,6 +363,22 @@ export function initPppLogins() {
     // The page used to be Hotspot Sites (#/sites); old links land here.
     registerRoute("sites", () => navigate("hotspot-logins", { replace: true }));
     $("ppp-rows").addEventListener("click", onTableClick);
+    $("ppp-rows").addEventListener("keydown", onTableKey);
+    $("ppp-view-overlay").addEventListener("click", onViewClick);
+    $("ppp-view-close").addEventListener("click", closeView);
+    $("ppp-view-edit").addEventListener("click", () => {
+        const login = state.viewing;
+        closeView();
+        if (login) openForm(login);
+    });
+    $("ppp-view-disconnect").addEventListener("click", () => {
+        const login = state.viewing;
+        closeView();
+        if (login) disconnectLogin(login);
+    });
+    document.addEventListener("keydown", e => {
+        if (e.key === "Escape" && !$("ppp-view-overlay").hidden) closeView();
+    });
     $("ppp-search").addEventListener("input", draw);
     $("ppp-filter").addEventListener("change", draw);
     $("ppp-refresh").addEventListener("click", showPppLogins);

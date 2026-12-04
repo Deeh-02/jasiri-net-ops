@@ -44,8 +44,6 @@
 .ppp-state.is-online::before { background: var(--accent); }
 .ppp-state.is-off { color: var(--text-dim); }
 .ppp-state.is-off::before { background: var(--danger); }
-.ppp-state-sub { display: block; color: var(--text-faint); font-size: 12px; }
-.ppp-actions { display: flex; gap: 12px; align-items: center; white-space: nowrap; }
 
 .ppp-changes { margin-top: 16px; font-size: 13.5px; }
 .ppp-changes summary { cursor: pointer; color: var(--text-dim); }
@@ -74,3 +72,26 @@
 /* Delete sits apart from Cancel / Save. */
 .modal-actions .ppp-delete { margin-right: auto; color: var(--danger); }
 .modal-actions .ppp-delete:hover:not(:disabled) { border-color: var(--danger); }
+
+/* Rows open the login's card. */
+.ppp-row { cursor: pointer; }
+.ppp-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+/* One login's card. */
+.ppp-view { max-width: 520px; }
+.ppp-view-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.ppp-view-head h3 { margin: 0; word-break: break-all; }
+.ppp-view-facts {
+    display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px;
+    margin: 16px 0; font-size: 14px;
+}
+.ppp-view-facts dt { color: var(--text-dim); }
+.ppp-view-facts dd { margin: 0; color: var(--text); word-break: break-word; }
+.ppp-view-label { display: block; color: var(--text-dim); font-size: 13px; margin-bottom: 4px; }
+.ppp-view-pw { margin-bottom: 14px; }
+.ppp-view-note { margin-bottom: 14px; }
+.ppp-view-note p {
+    margin: 0; padding: 8px 10px; border-radius: 8px;
+    background: var(--surface-2); color: var(--text-soft); font-size: 13.5px; word-break: break-word;
+}
+.ppp-view-history { margin-top: 4px; }

@@ -98,6 +98,7 @@ def merge(secrets, sessions, sites, expiry=None, now=None):
             "online": session is not None,
             "address": session.get("address") if session else None,
             "uptime": session.get("uptime") if session else None,
+            "caller_id": session.get("caller-id") if session else None,
             "site": sites.get(secret.get("name")),
             "expires_at": utc_iso(expiry.get(secret.get("name"), {}).get("expires_at")),
             "expired": bool(expiry.get(secret.get("name")) and expiry[secret.get("name")]["expires_at"] <= now),

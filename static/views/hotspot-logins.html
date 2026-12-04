@@ -39,6 +39,35 @@
         </div>
     </div>
 
+    <!-- One login's details, opened by clicking its row: everything the
+         table leaves out (session, the router's note, history). -->
+    <div class="modal-overlay" id="ppp-view-overlay" hidden>
+        <div class="modal-box ppp-view" role="dialog" aria-labelledby="ppp-view-name">
+            <div class="ppp-view-head">
+                <h3 id="ppp-view-name"></h3>
+                <span id="ppp-view-state"></span>
+            </div>
+            <dl class="ppp-view-facts" id="ppp-view-facts"></dl>
+            <div class="ppp-view-pw">
+                <span class="ppp-view-label">Password</span>
+                <span class="ppp-pw" id="ppp-view-pw"></span>
+            </div>
+            <div class="ppp-view-note" id="ppp-view-note" hidden>
+                <span class="ppp-view-label">Note on the router</span>
+                <p id="ppp-view-note-text"></p>
+            </div>
+            <details class="ppp-changes ppp-view-history">
+                <summary>History</summary>
+                <ul id="ppp-view-history"></ul>
+            </details>
+            <div class="modal-actions">
+                <button type="button" class="btn-secondary ppp-delete" id="ppp-view-disconnect" hidden>Disconnect</button>
+                <button type="button" class="btn-secondary" id="ppp-view-close">Close</button>
+                <button type="button" class="btn-primary" id="ppp-view-edit">Edit</button>
+            </div>
+        </div>
+    </div>
+
     <section class="view" id="view-hotspot-logins" hidden>
         <!-- The CCR2004's /ppp secrets, read live from the router (never kept
              in Ops). Needs Roles > Sites > Manage PPPoE Logins. -->
@@ -71,9 +100,9 @@
             <div class="table-scroll table-compact">
                 <table id="ppp-table">
                     <thead>
-                        <tr><th>Login</th><th>Password</th><th>Profile</th><th>Site</th><th>Status</th><th>Expires</th><th>Actions</th></tr>
+                        <tr><th>Login</th><th>Profile</th><th>Site</th><th>Status</th><th>Expires</th></tr>
                     </thead>
-                    <tbody id="ppp-rows" data-skeleton="7"></tbody>
+                    <tbody id="ppp-rows" data-skeleton="5"></tbody>
                 </table>
             </div>
             <details class="ppp-changes">
