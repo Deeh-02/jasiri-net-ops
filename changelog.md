@@ -5,6 +5,10 @@ Phase-based, not version-based — this project ships in named phases (see
 concise, user-facing summary; full technical detail lives in the git log
 and in `phase.md`'s own per-phase writeups.
 
+## Hotspot heartbeat: no more whole-table read every minute (2026-12-04 outage)
+
+Ops froze at about 11:57 on 4 Dec. Each Hotspot heartbeat asked "which sites got a session count in the last 50 s?" with `received_at > now() - 50 s`. No index starts with `received_at`, so every heartbeat read all of `site_session_counts` (~140 MB). On the free tier's throttled disk that took 90+ seconds. It runs inside the async `/monitoring/ingest` route, so it froze every other request too. The query now probes each site through `idx_site_session_counts_site_time` (~70 blocks instead of ~17,000). No migration.
+
 ## Phase 7 — Finance (on `phase-7-finance`)
 
 Started 2026-11-15 at the owner's request, after Phase 6 was merged to `main`.
