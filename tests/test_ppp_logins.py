@@ -157,8 +157,26 @@ class CertificatePin(unittest.TestCase):
         wrong = "00" * 32
         with mock.patch.dict(os.environ, self.env(wrong), clear=True), self.assertRaises(router.PppRouterError) as caught:
             router.secrets()
-        self.assertIn("certificate", str(caught.exception))
+        self.assertIn("00" * 32, str(caught.exception))
+        self.assertIn(self.fingerprint, str(caught.exception))
         self.assertEqual(FakeRouter.seen, [])            # no request, so no password, reached the server
+
+
+class TlsProblems(unittest.TestCase):
+    PIN = "11" * 32
+
+    def test_a_mismatch_names_the_fingerprint_the_router_presented(self):
+        error = Exception('Fingerprints did not match. Expected "%s", got "%s"' % (self.PIN, "ab" * 32))
+        message = router.tls_problem(error, self.PIN)
+        self.assertIn("ab" * 32, message)
+        self.assertIn(self.PIN, message)
+        self.assertIn("nothing was sent", message)
+
+    def test_any_other_tls_failure_says_so(self):
+        message = router.tls_problem(Exception("[SSL: TLSV1_ALERT_PROTOCOL_VERSION] tlsv1 alert protocol version"), self.PIN)
+        self.assertIn("Couldn't make a secure connection", message)
+        self.assertIn("protocol version", message)
+        self.assertNotIn("isn't the pinned one", message)
 
 
 class Merge(unittest.TestCase):

@@ -86,9 +86,11 @@ Make a long random password (40+ characters) and keep it for step 6:
 ```
 /ip firewall address-list add list=render-outbound address=ONE_RENDER_IP comment="Ops (Render) outbound"
 ```
-Then the forward:
+Then the forward. The outside port is **18443**: 8443 from the internet
+already goes to the NetFlow console (NAT rule "public NetFlow console", above
+this one), which is what kept Ops out on the first try (4 Dec):
 ```
-/ip firewall nat add chain=dstnat dst-address=102.204.196.154 protocol=tcp dst-port=8443 src-address-list=render-outbound action=dst-nat to-addresses=192.168.99.3 to-ports=8443 comment="Ops -> CCR2004 PPPoE REST"
+/ip firewall nat add chain=dstnat dst-address=102.204.196.154 protocol=tcp dst-port=18443 src-address-list=render-outbound action=dst-nat to-addresses=192.168.99.3 to-ports=8443 comment="Ops -> CCR2004 PPPoE REST"
 ```
 `102.204.196.154` is the CCR2116's MPAPS address. After a provider change,
 this rule and `PPP_ROUTER_URL` need the new address.
@@ -99,7 +101,7 @@ this rule and `PPP_ROUTER_URL` need the new address.
 
 | Key | Value |
 |---|---|
-| `PPP_ROUTER_URL` | `https://102.204.196.154:8443` |
+| `PPP_ROUTER_URL` | `https://102.204.196.154:18443` |
 | `PPP_ROUTER_USER` | `ops-ppp` |
 | `PPP_ROUTER_PASSWORD` | the password from step 4 |
 | `PPP_ROUTER_CERT_SHA256` | the fingerprint from step 2 |

@@ -8,7 +8,7 @@ are read, created and edited, never deleted (disabling is the "remove");
 active sessions are read and disconnected; profiles are only read.
 
 Settings (Render environment, never in the repo):
-  PPP_ROUTER_URL           e.g. https://102.204.196.154:8443 (the CCR2116's
+  PPP_ROUTER_URL           e.g. https://102.204.196.154:18443 (the CCR2116's
                            public IP, forwarded to the CCR2004's www-ssl)
   PPP_ROUTER_USER          the router user made for Ops
   PPP_ROUTER_PASSWORD
@@ -18,6 +18,7 @@ Settings (Render environment, never in the repo):
                            handing the router password to someone else.
                            Required: without it nothing is sent.
 """
+import logging
 import os
 import re
 import warnings
@@ -27,6 +28,7 @@ import urllib3
 from requests.adapters import HTTPAdapter
 
 ROUTER_NAME = "CCR2004"
+log = logging.getLogger(__name__)
 TIMEOUT = (5, 15)                    # connect, read (seconds)
 
 # (method, path under /rest/) — nothing else is ever sent.
@@ -115,8 +117,8 @@ def _call(method, path, body=None, params=None):
             response = _session(fingerprint).request(
                 method, f"{base}/rest/{path}", json=body, params=params, auth=(user, password),
                 timeout=TIMEOUT, verify=False)
-    except requests.exceptions.SSLError:
-        raise PppRouterError("The router's certificate isn't the pinned one (PPP_ROUTER_CERT_SHA256), so nothing was sent.")
+    except requests.exceptions.SSLError as e:
+        raise PppRouterError(tls_problem(e, fingerprint))
     except requests.exceptions.RequestException:
         raise PppRouterError(f"Can't reach the {ROUTER_NAME}. Check it's up and the port forward on the CCR2116.")
     if response.status_code == 401:
@@ -128,6 +130,21 @@ def _call(method, path, body=None, params=None):
             detail = None
         raise PppRouterError(f"The {ROUTER_NAME} said: {detail or f'error {response.status_code}'}", response.status_code)
     return response.json() if response.content else None
+
+
+def tls_problem(error, pinned):
+    """A plain sentence for a failed HTTPS connection. A fingerprint mismatch
+    names the fingerprint the router presented (public, safe to show), so it
+    can be compared with /certificate print on the router."""
+    text = str(error)
+    log.warning("ppp router: HTTPS to the %s failed: %s", ROUTER_NAME, text)
+    match = re.search(r'got "?([0-9a-fA-F:]{64,95})', text)
+    if match:
+        got = re.sub(r"[^0-9a-f]", "", match.group(1).lower())
+        return (f"The router's certificate isn't the pinned one, so nothing was sent. It presented {got}; "
+                f"PPP_ROUTER_CERT_SHA256 is {pinned}.")
+    reason = re.sub(r"\s+", " ", text)[-160:]
+    return f"Couldn't make a secure connection to the {ROUTER_NAME}, so nothing was sent ({reason})."
 
 
 # ---- What Ops does ----
