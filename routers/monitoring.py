@@ -1,9 +1,12 @@
 import hmac
+import logging
 import os
 import re
+import threading
 from datetime import date, datetime, timedelta
 from typing import Optional
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel
 from db import monitoring as db
 from db import alert_settings, alert_templates
@@ -18,6 +21,7 @@ from routers.auth import get_current_user
 from routers.permissions import user_has_permission
 
 router = APIRouter()
+log = logging.getLogger(__name__)
 
 MONTH_RE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
 
@@ -124,32 +128,68 @@ def validate_snapshot(snapshot):
     return router_ts, router_ts - timedelta(minutes=offset_minutes), offset_minutes
 
 
+# One snapshot at a time. ingest_snapshot compares each site with its last
+# logged state and writes the change, so two snapshots stored at once could
+# both log the same change. The heartbeat comes once a minute; a snapshot
+# still waiting after INGEST_WAIT_SECONDS means the one before it is stuck on
+# the database, and piling more threads behind it would only make that worse.
+_ingest_lock = threading.Lock()
+INGEST_WAIT_SECONDS = 45
+
+
+class IngestBusy(Exception):
+    pass
+
+
+def _store(body, parse_error):
+    """Everything ingest does with the database. Runs in a worker thread:
+    called from the async route directly, a slow query would stop the whole
+    app, every page and every file, until it finished (2026-12-04 outage)."""
+    if not _ingest_lock.acquire(timeout=INGEST_WAIT_SECONDS):
+        raise IngestBusy()
+    try:
+        if parse_error:
+            db.quarantine("parse_error", {"error": "body is not valid JSON"})
+            return {"stored": 0, "duplicates": 0, "quarantined": 1}
+
+        snapshots = body.get("snapshots") if isinstance(body, dict) and "snapshots" in body else [body]
+        if not isinstance(snapshots, list):
+            db.quarantine("parse_error", body)
+            return {"stored": 0, "duplicates": 0, "quarantined": 1}
+
+        counts = {"stored": 0, "duplicates": 0, "quarantined": 0}
+        for snapshot in snapshots:
+            try:
+                router_ts, router_ts_utc, offset_minutes = validate_snapshot(snapshot)
+            except (ValueError, TypeError) as e:
+                db.quarantine("parse_error", {"error": str(e), "snapshot": snapshot})
+                counts["quarantined"] += 1
+                continue
+            result = db.ingest_snapshot(snapshot, snapshot, router_ts, router_ts_utc, offset_minutes)
+            counts["duplicates" if result == "duplicate" else "stored"] += 1
+        return counts
+    finally:
+        _ingest_lock.release()
+
+
 @router.post("/monitoring/ingest", dependencies=[Depends(require_ingest_token)])
 async def ingest(request: Request, background_tasks: BackgroundTasks):
     """Accepts one snapshot, or {"snapshots": [...]} for a batch. Bad DATA is
     never a 4xx: the router has no retry and nobody reads its logs, so a
-    rejection is silent permanent loss. It is quarantined and answered 200."""
+    rejection is silent permanent loss. It is quarantined and answered 200.
+
+    Only reading the body happens here; the database work runs in a thread
+    (see _store), so a slow database slows the heartbeat, not the app."""
     try:
-        body = await request.json()
+        body, parse_error = await request.json(), False
     except ValueError:
-        db.quarantine("parse_error", {"error": "body is not valid JSON"})
-        return {"stored": 0, "duplicates": 0, "quarantined": 1}
-
-    snapshots = body.get("snapshots") if isinstance(body, dict) and "snapshots" in body else [body]
-    if not isinstance(snapshots, list):
-        db.quarantine("parse_error", body)
-        return {"stored": 0, "duplicates": 0, "quarantined": 1}
-
-    counts = {"stored": 0, "duplicates": 0, "quarantined": 0}
-    for snapshot in snapshots:
-        try:
-            router_ts, router_ts_utc, offset_minutes = validate_snapshot(snapshot)
-        except (ValueError, TypeError) as e:
-            db.quarantine("parse_error", {"error": str(e), "snapshot": snapshot})
-            counts["quarantined"] += 1
-            continue
-        result = db.ingest_snapshot(snapshot, snapshot, router_ts, router_ts_utc, offset_minutes)
-        counts["duplicates" if result == "duplicate" else "stored"] += 1
+        body, parse_error = None, True
+    try:
+        counts = await run_in_threadpool(_store, body, parse_error)
+    except IngestBusy:
+        log.warning("monitoring ingest: the previous snapshot is still being stored after %ss; "
+                    "this one is dropped (the next one carries the same sites)", INGEST_WAIT_SECONDS)
+        raise HTTPException(status_code=503, detail="The previous snapshot is still being stored")
     background_tasks.add_task(monitoring_retention.run_if_due)
     # Runs every heartbeat, not throttled like retention — debounce timers
     # (Phase 4.8) need to be checked on roughly the same cadence transitions

@@ -24,6 +24,7 @@ from collections import defaultdict, deque
 from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from db import network as db
@@ -201,6 +202,20 @@ def _check_rate(slug):
         times.append(now)
 
 
+# One live reading per router at a time. The database already stores them
+# one by one (record_live locks the router's row); this lock is about
+# threads. If a reading is still being stored when the next one arrives 15 s
+# later, the database is slow, so the new one is skipped instead of queueing
+# another thread behind it. Session-list parts are never skipped: a missing
+# part would leave the list incomplete.
+_live_locks = defaultdict(threading.Lock)
+
+
+def _live_lock(slug):
+    with _rate_lock:
+        return _live_locks[slug]
+
+
 def _reject(status, reason, slug=None):
     log.warning("network ingest rejected (%s): %s router=%s", status, reason, slug)
     raise HTTPException(status_code=status, detail=reason)
@@ -268,6 +283,28 @@ async def ingest(request: Request):
         sent = len((request.headers.get("authorization") or "").removeprefix("Bearer ").strip())
         log.warning("network ingest token mismatch router=%s configured_len=%s sent_len=%s", slug, configured, sent)
         _reject(401, "invalid ingest token", slug)
+    return await run_in_threadpool(_store, slug, data, public_ip(request))
+
+
+def _store(slug, data, from_ip):
+    """Everything ingest does with the database, after the token is checked.
+    Runs in a worker thread: called from the async route directly, a slow
+    query would stop the whole app until it finished (2026-12-04 outage).
+    The live lock is taken and released here, in the thread doing the work,
+    so a caller that hangs up can't free it while the write is still going."""
+    if not ("links" in data or "uplink" in data):     # parse_message's test for a live reading
+        return _store_message(slug, data, from_ip)
+    lock = _live_lock(slug)
+    if not lock.acquire(blocking=False):
+        log.warning("network ingest: router=%s's previous reading is still being stored; this one is skipped", slug)
+        return {"ok": True, "skipped": "the previous reading is still being stored"}
+    try:
+        return _store_message(slug, data, from_ip)
+    finally:
+        lock.release()
+
+
+def _store_message(slug, data, from_ip):
     known = db.get_router(slug)
     if known is None or not known["is_enabled"]:
         _reject(403, "unknown or disabled router", slug)
@@ -282,7 +319,7 @@ async def ingest(request: Request):
         # The router's public IP rides along with the reading: Network
         # Health hands it to the Frankfurt server, whose firewall and syslog
         # filter must follow a provider change (2026-12-03).
-        result = db.record_live(slug, {**message.model_dump(), "from_ip": public_ip(request)})
+        result = db.record_live(slug, {**message.model_dump(), "from_ip": from_ip})
         # The heartbeat is also the SmartOLT poller's clock (Phase 6A). It
         # only starts a thread when a poll is due, and never raises.
         smartolt.poll_if_due()
