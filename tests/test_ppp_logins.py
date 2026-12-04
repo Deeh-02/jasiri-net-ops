@@ -368,6 +368,46 @@ class Expiring(unittest.TestCase):
             logins.disconnect(7, "Maji_Hotspot")
 
 
+class Notes(unittest.TestCase):
+    """The router's note: FreeISPRadius wrote "Name | Phone | Exp: ..."; Ops
+    reads name and phone, ignores Exp, and writes "Name | Phone"."""
+
+    def test_freeispradius_notes(self):
+        self.assertEqual(logins.parse_note("Benbro | 254722443237 | Exp: 2027-02-12 23:59:00"),
+                         {"assigned_to": "Benbro", "phone": "254722443237", "other": None})
+        self.assertEqual(logins.parse_note("Kennedy Munyua | 254701193076 | Exp:")["assigned_to"], "Kennedy Munyua")
+        self.assertEqual(logins.parse_note("school"), {"assigned_to": None, "phone": None, "other": "school"})
+        self.assertEqual(logins.parse_note(None), {"assigned_to": None, "phone": None, "other": None})
+
+    def test_rows_carry_name_and_phone_not_the_old_expiry(self):
+        rows, _ = logins.merge([{**SECRETS[0], "comment": "Benbro | 254722443237 | Exp: 2027-02-12 23:59:00"}], [], {})
+        self.assertEqual((rows[0]["assigned_to"], rows[0]["phone"], rows[0]["expires_at"]), ("Benbro", "254722443237", None))
+
+    def test_written_back_as_name_and_phone(self):
+        self.assertEqual(logins.note_text("Benbro", "254722443237"), "Benbro | 254722443237")
+        self.assertEqual(logins.note_text("", ""), "")
+        for name, phone in (("A | B", ""), ("Benbro", "call me")):
+            with self.assertRaises(logins.LoginError):
+                logins.note_text(name, phone)
+
+    def test_changing_the_phone_drops_the_old_exp_and_keeps_the_name(self):
+        secrets = [{**SECRETS[0], "comment": "Benbro | 254722443237 | Exp: 2027-02-12 23:59:00"}]
+        with mock.patch.multiple(logins.router, secrets=mock.DEFAULT, update_secret=mock.DEFAULT) as r, \
+                mock.patch.object(logins, "_log") as log:
+            r["secrets"].return_value = secrets
+            logins.update(7, "*1", phone="254700000001")
+        r["update_secret"].assert_called_once_with("*1", {"comment": "Benbro | 254700000001"})
+        self.assertEqual(log.call_args.args[2:], ("assigned", {"to": "Benbro | 254700000001"}))
+
+    def test_a_password_change_leaves_the_note_alone(self):
+        secrets = [{**SECRETS[0], "comment": "Benbro | 254722443237 | Exp: 2027-02-12 23:59:00"}]
+        with mock.patch.multiple(logins.router, secrets=mock.DEFAULT, update_secret=mock.DEFAULT) as r, \
+                mock.patch.object(logins, "_log"):
+            r["secrets"].return_value = secrets
+            logins.update(7, "*1", password="abcd1234")
+        r["update_secret"].assert_called_once_with("*1", {"password": "abcd1234"})
+
+
 class ChangeLog(unittest.TestCase):
     def test_a_password_can_never_be_written_to_it(self):
         with self.assertRaises(AssertionError):

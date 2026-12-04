@@ -95,3 +95,19 @@
     background: var(--surface-2); color: var(--text-soft); font-size: 13.5px; word-break: break-word;
 }
 .ppp-view-history { margin-top: 4px; }
+
+/* The small buttons beside a field (New password, Never): plain secondary
+   buttons, not the form's full-width accent ones. */
+#ppp-form .ppp-pw-row button {
+    margin-top: 0;
+    padding: 0 14px;
+    background: var(--surface-2);
+    color: var(--text);
+    border: 1px solid var(--border);
+    font-weight: 600;
+}
+#ppp-form .ppp-pw-row button:hover { border-color: var(--text-dim); }
+#ppp-form .modal-actions button { white-space: nowrap; }
+.ppp-view-history { margin-bottom: 16px; }
+.ppp-view-facts a { color: var(--accent); text-decoration: none; }
+.ppp-view-facts a:hover { text-decoration: underline; }

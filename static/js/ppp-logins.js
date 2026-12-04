@@ -19,6 +19,7 @@ const ACTION_TEXT = {
     renamed: "renamed", enabled: "switched on", disabled: "switched off",
     disconnected: "disconnected", viewed_password: "viewed the password of",
     deleted: "deleted", expiry: "changed the expiry of", renewed: "renewed", expired: "expired",
+    assigned: "changed who has",
 };
 
 const state = { data: null, editing: null, viewing: null, loading: false };
@@ -90,7 +91,8 @@ function matches(login, query, filter) {
     if (filter === "offline" && (login.online || login.disabled)) return false;
     if (filter === "disabled" && !login.disabled) return false;
     if (!query) return true;
-    return [login.name, login.profile, login.site?.name, login.comment].some(v => (v || "").toLowerCase().includes(query));
+    return [login.name, login.profile, login.site?.name, login.assigned_to, login.phone, login.other]
+        .some(v => (v || "").toLowerCase().includes(query));
 }
 
 // One word in the table; the details are in the login's card.
@@ -154,7 +156,8 @@ function changeLine(c) {
     const extra = c.action === "renamed" ? ` to ${esc(c.details.to)}`
         : c.action === "profile" ? ` (${esc(c.details.from || "—")} → ${esc(c.details.to)})`
         : (c.action === "expiry" || c.action === "renewed") ? ` (${c.details.to ? `until ${esc(nairobiText(c.details.to))}` : "no expiry"})`
-        : c.action === "expired" ? ": switched off and disconnected" : "";
+        : c.action === "expired" ? ": switched off and disconnected"
+        : c.action === "assigned" ? ` (now ${esc(c.details.to || "nobody")})` : "";
     const who = c.action === "expired" ? "" : `${esc(c.by || "Someone")} ${what} `;
     const subject = `<strong>${esc(c.action === "renamed" ? c.details.from : c.login)}</strong>`;
     return `<li><time datetime="${esc(c.at)}" title="${esc(new Date(c.at).toLocaleString())}">${esc(timeAgo(c.at))}</time>${c.action === "expired" ? `${subject} ${what}` : `${who}${subject}`}${extra}</li>`;
@@ -173,6 +176,8 @@ function openView(login) {
     const expires = login.expires_at
         ? `${esc(nairobiText(login.expires_at))}${login.expired ? " (expired)" : ""}` : "Never";
     $("ppp-view-facts").innerHTML = [
+        fact("Assigned to", esc(login.assigned_to || "")),
+        fact("Phone", login.phone ? `<a href="tel:${esc(login.phone)}">${esc(login.phone)}</a>` : ""),
         fact("Site", login.site ? esc(login.site.name) : "Not watched on Hotspot Status"),
         fact("Profile", esc(login.profile || "—")),
         fact("Expires", expires),
@@ -184,8 +189,9 @@ function openView(login) {
     const pw = $("ppp-view-pw");
     pw.innerHTML = DOTS;
     delete pw.dataset.password;
-    $("ppp-view-note").hidden = !login.comment;
-    $("ppp-view-note-text").textContent = login.comment || "";
+    // Only a note that isn't "Name | Phone"; FreeISPRadius's Exp is ignored.
+    $("ppp-view-note").hidden = !login.other;
+    $("ppp-view-note-text").textContent = login.other || "";
     $("ppp-view-disconnect").hidden = !login.online;
     $("ppp-view-history").innerHTML = `<li>Loading…</li>`;
     $("ppp-view-overlay").hidden = false;
@@ -281,8 +287,10 @@ function openForm(login = null, name = "") {
     $("ppp-msg").textContent = "";
     $("ppp-form-title").textContent = login ? `Change ${login.name}` : "New PPPoE login";
     $("ppp-name").value = login ? login.name : name;
+    $("ppp-assigned").value = login?.assigned_to || "";
+    $("ppp-phone").value = login?.phone || "";
     $("ppp-password").value = login ? "" : newPassword();
-    $("ppp-password").placeholder = login ? "Leave empty to keep the current password" : "";
+    $("ppp-password").placeholder = login ? "Unchanged" : "";
     $("ppp-password").required = !login;
     $("ppp-password-hint").textContent = login
         ? "A new password needs typing into the site's own router too, or it can't log in next time."
@@ -292,7 +300,7 @@ function openForm(login = null, name = "") {
     $("ppp-expires").value = nairobiInputValue(login?.expires_at);
     $("ppp-delete").hidden = !login;
     $("ppp-disconnect-row").hidden = !login?.online;
-    $("ppp-save").textContent = login ? "Save changes" : "Create login";
+    $("ppp-save").textContent = login ? "Save" : "Create login";
     $("ppp-overlay").hidden = false;
     $(login ? "ppp-password" : "ppp-name").focus();
 }
@@ -320,10 +328,16 @@ async function submitForm(e) {
             if (enabled === login.disabled) body.disabled = !enabled;
             const expires = $("ppp-expires").value;
             if (expires !== nairobiInputValue(login.expires_at)) body.expires = expires;
+            const assigned = $("ppp-assigned").value.trim();
+            const phone = $("ppp-phone").value.trim();
+            if (assigned !== (login.assigned_to || "")) body.assigned_to = assigned;
+            if (phone !== (login.phone || "")) body.phone = phone;
             await api(`/hotspot/ppp-logins/${plainId(login.id)}`, { method: "PATCH", body: JSON.stringify(body) });
         } else {
             const expires = $("ppp-expires").value || null;
-            await api("/hotspot/ppp-logins", { method: "POST", body: JSON.stringify({ name, password, profile, disabled: !enabled, expires }) });
+            const assigned_to = $("ppp-assigned").value.trim() || null;
+            const phone = $("ppp-phone").value.trim() || null;
+            await api("/hotspot/ppp-logins", { method: "POST", body: JSON.stringify({ name, password, profile, disabled: !enabled, expires, assigned_to, phone }) });
         }
         closeForm();
         await showPppLogins();

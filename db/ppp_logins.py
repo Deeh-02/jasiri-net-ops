@@ -61,6 +61,37 @@ def _yes(value):
     return str(value).lower() in ("true", "yes")
 
 
+# ---- The router's note: who the login is assigned to ----
+# FreeISPRadius wrote "Name | Phone | Exp: 2027-02-12 23:59:00" on each
+# login. Ops reads the name and phone and ignores the Exp part: the only
+# expiry that counts is one set in Ops (owner's call, 4 Dec 2026). Ops writes
+# the note back as "Name | Phone".
+
+PHONE = re.compile(r"\+?[0-9][0-9 ]{3,19}")
+
+
+def parse_note(comment):
+    """{assigned_to, phone, other}. other: a note that isn't in the
+    Name | Phone layout, shown as it is."""
+    comment = (comment or "").strip()
+    if "|" not in comment:
+        return {"assigned_to": None, "phone": None, "other": comment or None}
+    parts = [part.strip() for part in comment.split("|")]
+    parts = [part for part in parts if part and not part.lower().startswith("exp")]
+    phone = next((part for part in parts[1:] if PHONE.fullmatch(part)), None)
+    rest = [part for part in parts[1:] if part != phone]
+    return {"assigned_to": parts[0] if parts else None, "phone": phone, "other": " | ".join(rest) or None}
+
+
+def note_text(assigned_to, phone):
+    assigned_to, phone = (assigned_to or "").strip(), (phone or "").strip()
+    if len(assigned_to) > 64 or "|" in assigned_to:
+        raise LoginError("Assigned to is at most 64 characters, with no |.")
+    if phone and not PHONE.fullmatch(phone):
+        raise LoginError("A phone number is digits (and spaces), like 254722443237.")
+    return " | ".join(part for part in (assigned_to, phone) if part)
+
+
 # ---- Reading ----
 
 def site_names():
@@ -94,6 +125,7 @@ def merge(secrets, sessions, sites, expiry=None, now=None):
             "id": secret.get(".id"), "name": secret.get("name"), "profile": secret.get("profile"),
             "service": secret.get("service"), "disabled": _yes(secret.get("disabled")),
             "comment": secret.get("comment") or "",
+            **{key: value for key, value in parse_note(secret.get("comment")).items()},
             "last_logged_out": secret.get("last-logged-out"), "last_caller_id": secret.get("last-caller-id"),
             "online": session is not None,
             "address": session.get("address") if session else None,
@@ -140,16 +172,22 @@ def password(secret_id, user_id):
 
 # ---- Changing ----
 
-def create(user_id, name, password, profile, disabled=False, expires_at=None):
+def create(user_id, name, password, profile, disabled=False, expires_at=None, assigned_to=None, phone=None):
     check_name(name)
     check_password(password)
     if not profile:
         raise LoginError("Pick a profile.")
+    note = note_text(assigned_to, phone)
     if any(s.get("name") == name for s in router.secrets()):
         raise LoginError(f"There is already a login called {name}.")
-    router.create_secret({"name": name, "password": password, "profile": profile, "service": "pppoe",
-                          "disabled": "true" if disabled else "false"})
+    fields = {"name": name, "password": password, "profile": profile, "service": "pppoe",
+              "disabled": "true" if disabled else "false"}
+    if note:
+        fields["comment"] = note
+    router.create_secret(fields)
     details = {"profile": profile, "disabled": disabled}
+    if note:
+        details["assigned"] = note
     if expires_at is not None:
         _save_expiry(name, expires_at, user_id)
         details["expires_at"] = utc_iso(expires_at)
@@ -158,7 +196,7 @@ def create(user_id, name, password, profile, disabled=False, expires_at=None):
 
 
 def update(user_id, secret_id, name=None, password=None, profile=None, disabled=None, disconnect_now=False,
-           expires_at=KEEP, now=None):
+           expires_at=KEEP, now=None, assigned_to=KEEP, phone=KEEP):
     """Changes only what differs from the router's current values. Returns
     what changed. disconnect_now drops the live session so a new password
     or profile applies at once (the site reconnects within seconds).
@@ -183,6 +221,13 @@ def update(user_id, secret_id, name=None, password=None, profile=None, disabled=
     if profile is not None and profile != current.get("profile"):
         fields["profile"] = profile
         changes.append(("profile", {"from": current.get("profile"), "to": profile}))
+    if assigned_to is not KEEP or phone is not KEEP:
+        now_note = parse_note(current.get("comment"))
+        note = note_text(now_note["assigned_to"] if assigned_to is KEEP else assigned_to,
+                         now_note["phone"] if phone is KEEP else phone)
+        if note != (current.get("comment") or "").strip():
+            fields["comment"] = note
+            changes.append(("assigned", {"to": note}))
     old_expiry = expiries().get(old_name) if expires_at is not KEEP else None
     if expires_at is not KEEP:
         renewing = (old_expiry and old_expiry["expired_at"] and expires_at is not None and expires_at > now

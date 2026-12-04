@@ -7,6 +7,12 @@
                 <label class="ppp-field"><span>Login name</span>
                     <input type="text" id="ppp-name" maxlength="64" spellcheck="false" required>
                 </label>
+                <label class="ppp-field"><span>Assigned to</span>
+                    <input type="text" id="ppp-assigned" maxlength="64" placeholder="The person the login is for">
+                </label>
+                <label class="ppp-field"><span>Phone</span>
+                    <input type="tel" id="ppp-phone" maxlength="20" placeholder="e.g. 254722443237">
+                </label>
                 <label class="ppp-field"><span>Password</span>
                     <span class="ppp-pw-row">
                         <input type="text" id="ppp-password" maxlength="64" spellcheck="false">
@@ -30,7 +36,7 @@
                     Disconnect now, so the change applies at once (the site drops for a few seconds)
                 </label>
                 <div class="modal-actions">
-                    <button type="button" id="ppp-delete" class="btn-secondary ppp-delete" hidden>Delete login</button>
+                    <button type="button" id="ppp-delete" class="btn-secondary ppp-delete" hidden>Delete</button>
                     <button type="button" id="ppp-cancel" class="btn-secondary">Cancel</button>
                     <button type="submit" id="ppp-save" class="btn-primary">Save</button>
                 </div>
@@ -53,7 +59,7 @@
                 <span class="ppp-pw" id="ppp-view-pw"></span>
             </div>
             <div class="ppp-view-note" id="ppp-view-note" hidden>
-                <span class="ppp-view-label">Note on the router</span>
+                <span class="ppp-view-label">Other note on the router</span>
                 <p id="ppp-view-note-text"></p>
             </div>
             <details class="ppp-changes ppp-view-history">
@@ -82,7 +88,7 @@
             <div class="ppp-radius" id="ppp-radius" hidden></div>
             <div class="toolbar">
                 <label class="toolbar-field ppp-search"><span>Search</span>
-                    <input type="search" class="control" id="ppp-search" placeholder="Login, site or profile">
+                    <input type="search" class="control" id="ppp-search" placeholder="Login, person, phone, site or profile">
                 </label>
                 <label class="toolbar-field"><span>Show</span>
                     <select class="control" id="ppp-filter">

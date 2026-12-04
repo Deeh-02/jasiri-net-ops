@@ -69,7 +69,7 @@ function renderPlaces() {
             <td>${l.contact_phone ? esc(l.contact_phone) : "<span class='dim-cell'>&ndash;</span>"}</td>
             <td>${l.address ? esc(l.address) : "<span class='dim-cell'>&ndash;</span>"}</td>
             <td><div class="site-row-actions">
-                <button type="button" class="edit-place-btn" data-id="${l.id}" title="Edit place">${editIconSvg()}</button>
+                <button type="button" class="edit-site-btn edit-place-btn" data-id="${l.id}" title="Edit place">${editIconSvg()}</button>
             </div></td>
         </tr>`).join("");
     tbody.querySelectorAll(".edit-place-btn").forEach(btn => {

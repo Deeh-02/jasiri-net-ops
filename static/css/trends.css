@@ -138,9 +138,17 @@
     color: var(--text-dim);
     margin-top: 6px;
     line-height: 1.4;
+    /* Two lines even when shorter (and in the loading placeholders), so a
+       card doesn't grow when its figures arrive. */
+    min-height: 2.8em;
 }
 
 /* ---- Two small charts ---- */
+/* A chart box keeps its height while its data loads, so the cards don't grow
+   (and push the table down) when it arrives. */
+#fleet-people-wrap:empty,
+#fleet-revenue-wrap:empty { min-height: 164px; }
+
 .fleet-charts {
     display: grid;
     grid-template-columns: 1.6fr 1fr;

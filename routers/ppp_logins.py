@@ -50,6 +50,9 @@ class NewLogin(Strict):
     disabled: bool = False
     # Nairobi time, "YYYY-MM-DDTHH:MM" (the page's date-and-time box). Empty = never.
     expires: Optional[str] = Field(default=None, max_length=32)
+    # Who the login is assigned to; written to the router's note as "Name | Phone".
+    assigned_to: Optional[str] = Field(default=None, max_length=64)
+    phone: Optional[str] = Field(default=None, max_length=20)
 
 
 class LoginChange(Strict):
@@ -60,6 +63,9 @@ class LoginChange(Strict):
     disconnect: bool = False
     # Left out = unchanged; "" = take the expiry off; else Nairobi time as above.
     expires: Optional[str] = Field(default=None, max_length=32)
+    # Left out = unchanged; "" = clear.
+    assigned_to: Optional[str] = Field(default=None, max_length=64)
+    phone: Optional[str] = Field(default=None, max_length=20)
 
 
 class Disconnect(Strict):
@@ -79,15 +85,18 @@ def show_password(secret_id: str, current_user: dict = Depends(require_ppp_manag
 @router.post("/hotspot/ppp-logins")
 def create_login(body: NewLogin, current_user: dict = Depends(require_ppp_manager)):
     return _run(logins.create, current_user["id"], body.name.strip(), body.password, body.profile, body.disabled,
-                expires_at=parse_expiry(body.expires))
+                expires_at=parse_expiry(body.expires), assigned_to=body.assigned_to, phone=body.phone)
 
 
 @router.patch("/hotspot/ppp-logins/{secret_id}")
 def change_login(secret_id: str, body: LoginChange, current_user: dict = Depends(require_ppp_manager)):
     name = body.name.strip() if body.name is not None else None
     expires = parse_expiry(body.expires) if "expires" in body.model_fields_set else logins.KEEP
+    given = body.model_fields_set
     return _run(logins.update, current_user["id"], _secret_id(secret_id), name=name, password=body.password,
-                profile=body.profile, disabled=body.disabled, disconnect_now=body.disconnect, expires_at=expires)
+                profile=body.profile, disabled=body.disabled, disconnect_now=body.disconnect, expires_at=expires,
+                assigned_to=body.assigned_to if "assigned_to" in given else logins.KEEP,
+                phone=body.phone if "phone" in given else logins.KEEP)
 
 
 @router.delete("/hotspot/ppp-logins/{secret_id}")

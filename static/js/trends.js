@@ -1,4 +1,4 @@
-import { authHeaders, showView, navigate, registerRoute, stateRow } from "./common.js";
+import { authHeaders, showView, navigate, registerRoute, stateRow, can } from "./common.js";
 
 /* Sites → Trends: every site over one window, ranked against each other.
    Same honesty rules as the site report — unwatched time is never downtime,
@@ -113,7 +113,15 @@ function periodPhrase(k, v) {
 }
 
 // Day gets a date picker bounded by the data; week/month a dropdown.
+// Written as soon as a period is picked, not when its figures arrive: a line
+// appearing late pushed the whole page down.
+function writeRangeNote(k, v) {
+    const running = v === currentPeriod(k) ? " · in progress, figures so far" : "";
+    document.getElementById("fleet-range-note").textContent = `${periodPhrase(k, v)}${running} · Africa/Nairobi`;
+}
+
 function setPeriodControls() {
+    writeRangeNote(kind, value);
     document.querySelectorAll("#fleet-range button").forEach(b =>
         b.setAttribute("aria-pressed", String(b.dataset.mode === kind)));
     const select = document.getElementById("fleet-period-select");
@@ -166,9 +174,38 @@ function renderKpis(d, canRevenue) {
     if (canRevenue) {
         cards.push(kpi("Revenue", money(t.revenue_kes), `${t.sales_count.toLocaleString()} sales · incl. not placed`));
     }
+    fillKpis(cards, canRevenue);
+}
+
+// The cards go into the boxes already on the page (the placeholders, or the
+// last period's cards) instead of replacing them: a new box would blur in a
+// second time while the page's entrance animation is still running, and
+// that was the flicker on opening Trends (4 Dec 2026).
+function fillKpis(cards, canRevenue) {
     const box = document.getElementById("fleet-kpis");
     box.classList.toggle("is-four", !canRevenue);
-    box.innerHTML = cards.join("");
+    const shells = [...box.children];
+    if (shells.length !== cards.length || !shells.every(el => el.classList.contains("fleet-kpi"))) {
+        box.innerHTML = cards.join("");
+        return;
+    }
+    const holder = document.createElement("div");
+    cards.forEach((html, i) => {
+        holder.innerHTML = html;
+        shells[i].innerHTML = holder.firstElementChild.innerHTML;
+    });
+}
+
+// Before the first answer: the page in its final shape (cards with their
+// labels, both chart boxes at their height), so the data fills it in place
+// rather than pushing things around as it arrives.
+function drawPlaceholders() {
+    const canRevenue = can("sites", "view_revenue");
+    const labels = ["Fleet uptime", "Coverage", "Sites with an outage", "Average people"];
+    if (canRevenue) labels.push("Revenue");
+    fillKpis(labels.map(label => kpi(label, "–", "")), canRevenue);
+    document.getElementById("fleet-revenue-card").hidden = !canRevenue;
+    document.getElementById("fleet-charts").classList.toggle("is-single", !canRevenue);
 }
 
 // A day gets a bar per hour; a week or a month a bar per day, since a bar
@@ -391,9 +428,7 @@ function render(d) {
     const canRevenue = "revenue_kes" in d.totals;
     lastData = d;
     const k = d.day ? "day" : d.month ? "month" : "week";
-    const v = d.day || d.month || d.week;
-    const running = v === currentPeriod(k) ? " · in progress, figures so far" : "";
-    document.getElementById("fleet-range-note").textContent = `${periodPhrase(k, v)}${running} · Africa/Nairobi`;
+    writeRangeNote(k, d.day || d.month || d.week);
     renderKpis(d, canRevenue);
     renderPeople(d);
     renderRevenue(d, canRevenue);
@@ -401,9 +436,13 @@ function render(d) {
     renderFootnote(d);
 }
 
-async function load() {
+// dim: only when this page's own controls change the period, so the old
+// figures fade while the new ones load. Arriving on the page never dims: the
+// entrance animation holds everything at full strength, and dimming as it
+// ended made the page flash bright, dim, bright.
+async function load({ dim = true } = {}) {
     const seq = ++loadSeq;
-    document.getElementById("view-trends").classList.add("is-loading");
+    document.getElementById("view-trends").classList.toggle("is-loading", dim && !!lastData);
     try {
         const url = `/monitoring/fleet?${kind}=${value}`;
         const res = await fetch(url, { headers: authHeaders() });
@@ -468,6 +507,7 @@ export function initTrends() {
         showView("view-trends");
         if (!value) value = currentPeriod(kind);
         setPeriodControls();
-        load();
+        if (!lastData) drawPlaceholders();
+        load({ dim: false });
     });
 }
