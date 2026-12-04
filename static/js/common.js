@@ -476,7 +476,7 @@ function parseRoute(hash) {
 // opens it so the current page is always visible.
 const NAV_GROUP_ROUTES = {
     ops: ["home", "dashboard"],
-    hotspot: ["sites", "status", "trends", "areas", "site-detail", "manage-sites", "packages"],
+    hotspot: ["status", "sites", "trends", "areas", "site-detail", "manage-sites", "packages"],
     network: ["network", "olt", "network-health"],
     system: ["users", "roles"],
     inventory: ["inventory", "stock", "inventory-log", "inventory-manage"],
