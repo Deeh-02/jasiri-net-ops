@@ -19,6 +19,7 @@ from decimal import Decimal
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
 import logging
@@ -355,18 +356,24 @@ def get_pppoe_status(current_user: dict = Depends(require_finance_view)):
 async def import_pppoe_recharges(commit: bool = Form(False), file: UploadFile = File(...),
                                  current_user: dict = Depends(require_recharge_uploader)):
     """Dry run unless commit=true: the same call, so what the preview showed
-    is exactly what a save does. Only recharges not saved before are added."""
+    is exactly what a save does. Only recharges not saved before are added.
+    Only the upload is read here; reading the file and the database work run
+    in a thread, so a big export can't stop the rest of the app."""
     content = await file.read(MAX_UPLOAD_BYTES + 1)
+    return await run_in_threadpool(_import_pppoe, file.filename, content, current_user["id"], commit)
+
+
+def _import_pppoe(filename, content, user_id, commit):
     if len(content) > MAX_UPLOAD_BYTES:
         raise HTTPException(status_code=400, detail="That file is over 5 MB. Is it the right one?")
     try:
-        parsed = pppoe_recharge_logic.parse_recharge_file(file.filename, content)
+        parsed = pppoe_recharge_logic.parse_recharge_file(filename, content)
     except ImportFileError as e:
         raise HTTPException(status_code=400, detail=str(e))
     if not parsed["rows"]:
         raise HTTPException(status_code=400, detail="No recharges found in that file.")
     try:
-        result = finance_pppoe.import_recharges(file.filename, parsed["rows"], current_user["id"], commit)
+        result = finance_pppoe.import_recharges(filename, parsed["rows"], user_id, commit)
     except finance_pppoe.PppoeNotSetUp:
         raise HTTPException(status_code=503, detail=PPPOE_NOT_SET_UP)
     return _plain(dict(result, unreadable=parsed["unreadable"]))
