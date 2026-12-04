@@ -5,6 +5,24 @@ Phase-based, not version-based — this project ships in named phases (see
 concise, user-facing summary; full technical detail lives in the git log
 and in `phase.md`'s own per-phase writeups.
 
+## A busy database answers "busy" instead of piling up (2026-12-04)
+
+Two limits in `db/connection.py`, so one slow query can't take every connection:
+- **At most 10 connections at once** (Supabase allows 15; `DB_MAX_CONNECTIONS` changes it). A request that can't get one within 10 s answers 503, "The database is busy right now". Since at most 10 of the 40 worker threads can be waiting on the database, pages and files keep loading. A wait over 2 s is logged.
+- **15 s per query.** Postgres stops anything slower, which frees the connection. The answer is a 503, "That took too long and was stopped". Jobs measured (via `pg_stat_statements`) to need longer get their own limit:
+
+  | Job | Limit |
+  |---|---|
+  | Network Health batch insert and judging | 60 s |
+  | Revenue rollups, SmartOLT save, customer and PPPoE imports | 120 s |
+  | Retention deletes (Hotspot, Network page, Network Health) | 300 s |
+  | Scripts run by hand (`network_health.rebuild`, `db.revenue_daily`, the import tools) | 30 min |
+
+  Any other script run by hand can set `DB_STATEMENT_TIMEOUT_SECONDS`.
+- A connection attempt gives up after 10 s, and an unreachable database also answers 503.
+
+No migration.
+
 ## A slow database no longer freezes the whole app (2026-12-04)
 
 The 4 Dec outage got as wide as it did because the heartbeat routes are `async` and called the database directly. While a query ran, nothing else could run: no page, login or CSS file. All four such routes now only read the request in `async` code and do the database work in a worker thread, like the Network Health ingest already did: the Hotspot heartbeat (`/monitoring/ingest`), the CCR2116 heartbeat (`/network/ingest`), the customer import and the PPPoE recharge upload. A slow database now slows those routes, not the app.

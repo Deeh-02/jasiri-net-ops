@@ -45,7 +45,8 @@ def polls(readings):
 
 def rebuild(apply=False, out=print):
     now = store.now_utc()
-    with store.transaction() as cur:
+    # Run by hand: replays every stored reading, so well past the usual 15 s.
+    with store.transaction(time_limit_seconds=1800) as cur:
         store.lock_evaluation(cur)
         readings = access_readings(cur)
         cur.execute("SELECT count(*) FROM nh_incidents WHERE rule = ANY(%s)", (list(rules.ACCESS_RULES),))

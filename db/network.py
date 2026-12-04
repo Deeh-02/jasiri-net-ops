@@ -13,7 +13,7 @@ from psycopg2.extras import Json
 
 from db import customers
 from db import network_logic as logic
-from db.connection import db_cursor, utc_iso
+from db.connection import db_cursor, time_limit, utc_iso
 
 log = logging.getLogger(__name__)
 
@@ -326,7 +326,8 @@ def purge_if_due(now=None):
         return
     _last_purge = now
     try:
-        with db_cursor() as (conn, cur):
+        # Deletes a day of rollups: up to 103 s on a slow day (4 Dec).
+        with time_limit(300), db_cursor() as (conn, cur):
             cur.execute("DELETE FROM network_minutes WHERE minute < %s", (now - MINUTES_KEEP,))
             cur.execute("DELETE FROM network_uplink_minutes WHERE minute < %s", (now - MINUTES_KEEP,))
             cur.execute("DELETE FROM network_samples WHERE received_at < %s", (now - SAMPLES_KEEP,))

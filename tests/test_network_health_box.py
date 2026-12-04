@@ -260,7 +260,7 @@ class FakeBoxStore:
 
     def now_utc(self): return NOW
 
-    def transaction(self):
+    def transaction(self, time_limit_seconds=None):
         return nullcontext(None)
 
     def box_devs(self, cur, since): return self.devs

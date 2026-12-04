@@ -19,10 +19,16 @@ from network_health import config, feed
 
 
 @contextmanager
-def transaction():
-    """One connection, committed if the block finishes, rolled back if not."""
+def transaction(time_limit_seconds=None):
+    """One connection, committed if the block finishes, rolled back if not.
+
+    Queries are stopped after 15 s (db/connection.py, since the 4 Dec
+    outage). time_limit_seconds raises that for this transaction only, for
+    the work measured to need it."""
     with db_cursor() as (conn, cur):
         try:
+            if time_limit_seconds:
+                cur.execute("SET LOCAL statement_timeout = %s", (int(time_limit_seconds * 1000),))
             yield cur
             conn.commit()
         except Exception:
@@ -59,8 +65,10 @@ def save_batch(source, sent_at, records):
 
     Returns (newly stored records, how many stored ones were replaced). Only
     the new ones are judged: a replaced reading is history, and the rules
-    have already moved past it."""
-    with transaction() as cur:
+    have already moved past it.
+
+    Up to 60 s: a 500-row page of a catch-up batch averaged 14.6 s (4 Dec)."""
+    with transaction(time_limit_seconds=60) as cur:
         stored_keys, replaced = set(), 0
         if records:
             rows = [(r["key"], r["ts"], r["kind"], r["from_ip"], r["raw"], _json(r["load"]), _json(r["probes"]),
@@ -124,8 +132,8 @@ def delete_old_readings():
     are kept; `olt` rows go after KEEP_OLT_DAYS (the DAC swap's before/after
     and the restart list), `ont` rows after KEEP_ONT_DAYS (18,000 a day; the
     light history stays in nh_ont_hourly). The access network's own tables
-    are trimmed too."""
-    with transaction() as cur:
+    are trimmed too. Up to 300 s: it ran to 93 s on a slow day (4 Dec)."""
+    with transaction(time_limit_seconds=300) as cur:
         cur.execute(
             """DELETE FROM nh_readings
                WHERE (kind NOT IN ('route', 'crs_link', 'olt', 'ont') AND ts < now() - %s * interval '1 day')

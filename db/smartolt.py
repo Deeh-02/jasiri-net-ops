@@ -50,7 +50,7 @@ from decimal import Decimal, InvalidOperation
 import requests
 
 from db import olt_pons
-from db.connection import EAT, db_cursor
+from db.connection import EAT, db_cursor, time_limit
 
 log = logging.getLogger(__name__)
 
@@ -363,7 +363,8 @@ def poll_once(kind, now=None):
 
 def _run(kind):
     try:
-        wait = poll_once(kind)
+        with time_limit(120):          # saving every ONU took up to 29 s (4 Dec)
+            wait = poll_once(kind)
     except SmartOLTError as e:
         log.warning("smartolt %s poll failed: %s", kind, e)
         wait = max(RETRY_AFTER_FAILURE.total_seconds(), e.retry_after or 0)

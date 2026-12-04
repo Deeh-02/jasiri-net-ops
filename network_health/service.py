@@ -62,7 +62,8 @@ def evaluate(new_records=()):
     """Judges the new readings (oldest first) and the silence checks, in one
     transaction, then sends whatever SMS that produced."""
     now = store.now_utc()
-    with store.transaction() as cur:
+    # Up to 60 s: it may wait for another evaluation's lock.
+    with store.transaction(time_limit_seconds=60) as cur:
         store.lock_evaluation(cur)
         run = Evaluation(cur, now)
         run.follow_uplink()
