@@ -29,7 +29,7 @@ from fastapi.responses import Response
 from db import finance_ai, finance_assets, finance_expenses, finance_income, finance_logic, finance_messages, finance_performance
 from db import finance_pppoe, pppoe_recharge_logic
 from db.customer_import import ImportFileError
-from db.connection import now_eat
+from db.connection import now_eat, time_limit
 from routers.auth import get_current_user
 from routers.permissions import user_has_permission
 
@@ -373,7 +373,8 @@ def _import_pppoe(filename, content, user_id, commit):
     if not parsed["rows"]:
         raise HTTPException(status_code=400, detail="No recharges found in that file.")
     try:
-        result = finance_pppoe.import_recharges(filename, parsed["rows"], user_id, commit)
+        with time_limit(120):          # a whole export in one go: past the usual 15 s limit
+            result = finance_pppoe.import_recharges(filename, parsed["rows"], user_id, commit)
     except finance_pppoe.PppoeNotSetUp:
         raise HTTPException(status_code=503, detail=PPPOE_NOT_SET_UP)
     return _plain(dict(result, unreadable=parsed["unreadable"]))

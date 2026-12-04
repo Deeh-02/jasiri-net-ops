@@ -31,7 +31,7 @@ sys.path.insert(0, str(REPO))
 
 from db import billing_history  # noqa: E402
 from db import billing_history_logic as logic  # noqa: E402
-from db.connection import db_cursor  # noqa: E402
+from db.connection import db_cursor, time_limit  # noqa: E402
 
 KINDS = (("hotspot", "hotspot"), ("pppoe", "pppoe"), ("balance", "balance"))
 
@@ -121,4 +121,5 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    with time_limit(1800):             # run by hand: a whole export may take minutes
+        main()

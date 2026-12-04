@@ -363,4 +363,6 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    from db.connection import time_limit
+    with time_limit(1800):             # run by hand: a whole file may take minutes
+        main()
