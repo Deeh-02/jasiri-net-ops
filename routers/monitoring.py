@@ -14,6 +14,7 @@ from db import monitoring_alerts
 from db import monitoring_reconciliation
 from db import monitoring_retention
 from db import onu_links
+from db import ppp_logins
 from db import revenue_alerts, revenue_daily, revenue_report
 from db import sms_log
 from db.connection import now_eat
@@ -201,6 +202,9 @@ async def ingest(request: Request, background_tasks: BackgroundTasks):
     # inside run_if_due, and swallows its own errors, so it can't slow or
     # fail a heartbeat. Reads revenue_events only; changes nothing in ingest.
     background_tasks.add_task(revenue_daily.run_if_due)
+    # Hotspot Logins' expiry dates: switches off logins whose date passed.
+    # At most once a minute, only once the CCR2004 is set up; never raises.
+    background_tasks.add_task(ppp_logins.expire_if_due)
     return counts
 
 

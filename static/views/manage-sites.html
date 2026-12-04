@@ -42,6 +42,20 @@
                 <tbody id="manage-sites-rows" data-skeleton="7"></tbody>
             </table>
         </div>
+
+        <!-- Places that hold batteries but aren't hotspot sites (the office,
+             the workshop). Added with + Add Site > Other place; never on
+             Hotspot Status. -->
+        <h2 class="section-title manage-places-title">Other <span>places</span></h2>
+        <p class="inbox-note">Not hotspot sites: the office, the workshop. They hold batteries and never show on Hotspot Status.</p>
+        <div class="table-scroll table-compact">
+            <table id="manage-places-table">
+                <thead>
+                    <tr><th>Place</th><th>Contact person</th><th>Phone</th><th>Address</th><th>Manage</th></tr>
+                </thead>
+                <tbody id="manage-places-rows" data-skeleton="3"></tbody>
+            </table>
+        </div>
     </section>
 
     <section class="view" id="view-site-form" hidden>
@@ -52,12 +66,37 @@
         <div class="site-form-origin" id="site-form-origin" hidden></div>
 
         <form id="site-form" class="panel-form">
+            <!-- Only when adding: a hotspot site is watched on Hotspot Status;
+                 another place (office, workshop) only holds batteries. -->
+            <div class="liveness-choice" id="site-form-kind">
+                <button type="button" class="liveness-opt is-on" data-kind="hotspot">
+                    <span class="liveness-opt-label">Hotspot site</span>
+                    <span class="liveness-opt-hint">Watched on Hotspot Status</span>
+                </button>
+                <button type="button" class="liveness-opt" data-kind="place">
+                    <span class="liveness-opt-label">Other place</span>
+                    <span class="liveness-opt-hint">Office, workshop: holds batteries, not watched</span>
+                </button>
+            </div>
+
             <h3 class="form-section-heading">Which site is this?</h3>
             <input type="text" id="site-form-name" placeholder="Name (e.g. Kamutini)">
             <select id="site-form-location">
-                <option value="">Not linked to a site in Sites</option>
+                <option value="">A new place</option>
             </select>
 
+            <div id="site-form-contact">
+                <h3 class="form-section-heading">Contact</h3>
+                <input type="text" id="site-form-contact-name" placeholder="Contact person">
+                <input type="tel" id="site-form-contact-phone" placeholder="Phone number">
+                <input type="text" id="site-form-address" placeholder="Address (optional)">
+                <label class="checkbox-row" id="site-form-home-base-row">
+                    <input type="checkbox" id="site-form-home-base">
+                    This is the home base
+                </label>
+            </div>
+
+            <div id="site-form-hotspot">
             <h3 class="form-section-heading">How do we know it is alive?</h3>
             <div class="liveness-choice" id="site-form-liveness">
                 <button type="button" class="liveness-opt is-on" data-value="pppoe">
@@ -74,8 +113,10 @@
             <h3 class="form-section-heading">Details</h3>
             <input type="number" id="site-form-vlan" placeholder="VLAN number (needed to count people)">
             <input type="text" id="site-form-notes" placeholder="Notes (optional)">
+            </div>
 
             <div class="modal-actions">
+                <button type="button" id="site-form-delete" class="btn-secondary site-form-delete" hidden>Delete place</button>
                 <button type="button" id="site-form-cancel" class="btn-secondary">Cancel</button>
                 <button type="submit" class="btn-primary">Save</button>
             </div>

@@ -113,7 +113,7 @@ const PERM_SECTIONS = [
                     { label: "Customer Broadcasts", action: "send_broadcasts" },
                 ],
             },
-            // Hotspot Sites > PPPoE logins: the CCR2004's /ppp secrets. Shows
+            // Hotspot Logins: the CCR2004's /ppp secrets. Shows
             // and changes passwords and can disconnect a site, so its own switch.
             {
                 id: "sites_manage_pppoe", key: "sites", label: "Manage PPPoE Logins (CCR2004)",

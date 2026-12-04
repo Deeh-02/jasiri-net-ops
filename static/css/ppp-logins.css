@@ -1,6 +1,6 @@
-/* Hotspot Sites > PPPoE logins (static/js/ppp-logins.js). */
+/* Hotspot Logins (static/js/ppp-logins.js). */
 
-.ppp-panel { margin-top: 40px; }
+.ppp-panel { margin-top: 4px; }
 .ppp-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .ppp-head .section-title { margin: 0; }
 .ppp-head .section-title span { color: var(--accent); }
@@ -65,3 +65,12 @@
     .ppp-search { flex: 1 1 100%; }
     .ppp-head { flex-wrap: wrap; }
 }
+
+/* Expiry. */
+.ppp-expiry { white-space: nowrap; }
+.ppp-expiry.is-soon { color: var(--warn); }
+.ppp-expiry.is-expired { color: var(--danger); }
+
+/* Delete sits apart from Cancel / Save. */
+.modal-actions .ppp-delete { margin-right: auto; color: var(--danger); }
+.modal-actions .ppp-delete:hover:not(:disabled) { border-color: var(--danger); }

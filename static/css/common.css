@@ -2844,3 +2844,9 @@ button[aria-busy="true"]::after {
     background: #0f1011;
     box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.8), 0 1px 0 rgba(255, 255, 255, 0.05);
 }
+
+/* Manage sites: other places (office, workshop) and the form's Delete. */
+.manage-places-title { margin-top: 36px; }
+.manage-places-title span { color: var(--accent); }
+.modal-actions .site-form-delete { margin-right: auto; color: var(--danger); }
+#site-form-kind { margin-bottom: 8px; }

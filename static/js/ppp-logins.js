@@ -1,17 +1,24 @@
-import { can, authHeaders, editIconSvg, confirmDialog, showMessage, timeAgo, stateRow, skeletonRows } from "./common.js";
+import {
+    can, authHeaders, editIconSvg, confirmDialog, showMessage, timeAgo, stateRow, skeletonRows,
+    showView, registerRoute, navigate,
+} from "./common.js";
 
-// Hotspot Sites > PPPoE logins: every /ppp secret on the CCR2004, read live
-// from the router through Ops (routers/ppp_logins.py). Needs Roles > Sites >
-// Manage PPPoE Logins. Passwords come one at a time from the Show button
-// (each view is logged) and are never kept anywhere but that table cell.
+// Hotspot Logins (#/hotspot-logins): every /ppp secret on the CCR2004, read
+// live from the router through Ops (routers/ppp_logins.py). Needs Roles >
+// Sites > Manage PPPoE Logins. Passwords come one at a time from the Show
+// button (each view is logged) and are never kept anywhere but that table
+// cell. Expiry: Ops switches a login off and disconnects it when its date
+// passes; a later date switches it back on.
 
-const COLS = 6;
+const COLS = 7;
+const DAY_MS = 24 * 3600 * 1000;
 // No 0/O, 1/l/I: a technician types the password into the site's own router.
 const PASSWORD_CHARS = "ABCDEFGHJKMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
 const ACTION_TEXT = {
     created: "created", password: "changed the password of", profile: "changed the profile of",
     renamed: "renamed", enabled: "switched on", disabled: "switched off",
     disconnected: "disconnected", viewed_password: "viewed the password of",
+    deleted: "deleted", expiry: "changed the expiry of", renewed: "renewed", expired: "expired",
 };
 
 const state = { data: null, editing: null, loading: false };
@@ -34,6 +41,18 @@ async function api(path, options = {}) {
 
 function plainId(id) { return String(id || "").replace(/^\*/, ""); }
 
+// Expiry dates are UTC from the server and Nairobi time on the page (UTC+3,
+// no daylight saving).
+function nairobiText(iso) {
+    return new Date(iso).toLocaleString("en-GB", {
+        timeZone: "Africa/Nairobi", day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit",
+    });
+}
+
+function nairobiInputValue(iso) {
+    return iso ? new Date(new Date(iso).getTime() + 3 * 3600 * 1000).toISOString().slice(0, 16) : "";
+}
+
 export function newPassword(length = 12) {
     const random = new Uint32Array(length);
     crypto.getRandomValues(random);
@@ -43,10 +62,7 @@ export function newPassword(length = 12) {
 // ---- The list ----
 
 export async function showPppLogins() {
-    const panel = $("ppp-panel");
-    if (!panel) return;
-    panel.hidden = !can("sites", "manage_pppoe");
-    if (panel.hidden || state.loading) return;
+    if (!$("ppp-panel") || !can("sites", "manage_pppoe") || state.loading) return;
     state.loading = true;
     if (!state.data) $("ppp-rows").innerHTML = skeletonRows(COLS, 6);
     try {
@@ -62,7 +78,13 @@ export async function showPppLogins() {
     }
 }
 
+function expiringSoon(login) {
+    return !!login.expires_at && !login.expired && new Date(login.expires_at).getTime() - Date.now() < 7 * DAY_MS;
+}
+
 function matches(login, query, filter) {
+    if (filter === "expired" && !login.expired) return false;
+    if (filter === "expiring" && !expiringSoon(login)) return false;
     if (filter === "online" && !(login.online && !login.disabled)) return false;
     if (filter === "offline" && (login.online || login.disabled)) return false;
     if (filter === "disabled" && !login.disabled) return false;
@@ -71,6 +93,9 @@ function matches(login, query, filter) {
 }
 
 function statusCell(login) {
+    if (login.expired && login.disabled) {
+        return `<span class="ppp-state is-off">Expired</span><span class="ppp-state-sub">switched off by Ops</span>`;
+    }
     if (login.disabled) {
         return `<span class="ppp-state is-off">Switched off</span>${login.online ? `<span class="ppp-state-sub">still connected</span>` : ""}`;
     }
@@ -100,6 +125,7 @@ function draw() {
                 <td>${esc(l.profile || "—")}</td>
                 <td>${l.site ? esc(l.site.name) : `<span class="ppp-comment">not watched</span>`}</td>
                 <td>${statusCell(l)}</td>
+                <td>${expiresCell(l)}</td>
                 <td><span class="ppp-actions">
                     <button type="button" class="edit-site-btn" data-edit title="Change ${esc(l.name)}">${editIconSvg()}</button>
                     ${l.online ? `<button type="button" class="ppp-link" data-disconnect>Disconnect</button>` : ""}
@@ -108,6 +134,13 @@ function draw() {
     }
     drawRadius(data.on_radius);
     drawChanges(data.changes);
+}
+
+function expiresCell(login) {
+    if (!login.expires_at) return `<span class="ppp-comment">never</span>`;
+    const when = esc(nairobiText(login.expires_at));
+    if (login.expired) return `<span class="ppp-expiry is-expired">${when}</span>`;
+    return `<span class="ppp-expiry${expiringSoon(login) ? " is-soon" : ""}">${when}</span>`;
 }
 
 function drawRadius(onRadius) {
@@ -124,8 +157,12 @@ function drawChanges(changes) {
         ? changes.map(c => {
             const what = ACTION_TEXT[c.action] || c.action;
             const extra = c.action === "renamed" ? ` to ${esc(c.details.to)}`
-                : c.action === "profile" ? ` (${esc(c.details.from || "—")} → ${esc(c.details.to)})` : "";
-            return `<li><time datetime="${esc(c.at)}" title="${esc(new Date(c.at).toLocaleString())}">${esc(timeAgo(c.at))}</time>${esc(c.by || "Someone")} ${what} <strong>${esc(c.action === "renamed" ? c.details.from : c.login)}</strong>${extra}</li>`;
+                : c.action === "profile" ? ` (${esc(c.details.from || "—")} → ${esc(c.details.to)})`
+                : (c.action === "expiry" || c.action === "renewed") ? ` (${c.details.to ? `until ${esc(nairobiText(c.details.to))}` : "no expiry"})`
+                : c.action === "expired" ? ": switched off and disconnected" : "";
+            const who = c.action === "expired" ? "" : `${esc(c.by || "Someone")} ${what} `;
+            const subject = `<strong>${esc(c.action === "renamed" ? c.details.from : c.login)}</strong>`;
+            return `<li><time datetime="${esc(c.at)}" title="${esc(new Date(c.at).toLocaleString())}">${esc(timeAgo(c.at))}</time>${c.action === "expired" ? `${subject} ${what}` : `${who}${subject}`}${extra}</li>`;
         }).join("")
         : `<li>No changes made from Ops yet.</li>`;
 }
@@ -201,6 +238,8 @@ function openForm(login = null, name = "") {
         : "Type the same login and password into the site's router.";
     fillProfiles(login?.profile || "");
     $("ppp-enabled").checked = login ? !login.disabled : true;
+    $("ppp-expires").value = nairobiInputValue(login?.expires_at);
+    $("ppp-delete").hidden = !login;
     $("ppp-disconnect-row").hidden = !login?.online;
     $("ppp-save").textContent = login ? "Save changes" : "Create login";
     $("ppp-overlay").hidden = false;
@@ -228,9 +267,12 @@ async function submitForm(e) {
             if (password) body.password = password;
             if (profile !== login.profile) body.profile = profile;
             if (enabled === login.disabled) body.disabled = !enabled;
+            const expires = $("ppp-expires").value;
+            if (expires !== nairobiInputValue(login.expires_at)) body.expires = expires;
             await api(`/hotspot/ppp-logins/${plainId(login.id)}`, { method: "PATCH", body: JSON.stringify(body) });
         } else {
-            await api("/hotspot/ppp-logins", { method: "POST", body: JSON.stringify({ name, password, profile, disabled: !enabled }) });
+            const expires = $("ppp-expires").value || null;
+            await api("/hotspot/ppp-logins", { method: "POST", body: JSON.stringify({ name, password, profile, disabled: !enabled, expires }) });
         }
         closeForm();
         await showPppLogins();
@@ -241,8 +283,34 @@ async function submitForm(e) {
     }
 }
 
+async function deleteLogin() {
+    const login = state.editing;
+    if (!login) return;
+    const ok = await confirmDialog({
+        title: `Delete ${login.name}?`,
+        message: "It is removed from the router for good and the site is disconnected. To keep it but stop it working, switch it off instead.",
+        confirmLabel: "Delete login", danger: true,
+    });
+    if (!ok) return;
+    try {
+        await api(`/hotspot/ppp-logins/${plainId(login.id)}`, { method: "DELETE" });
+        closeForm();
+        await showPppLogins();
+    } catch (err) {
+        showMessage("ppp-msg", err.message, true);
+    }
+}
+
 export function initPppLogins() {
     if (!$("ppp-panel")) return;
+    $("ppp-delete").addEventListener("click", deleteLogin);
+    $("ppp-expires-clear").addEventListener("click", () => { $("ppp-expires").value = ""; });
+    registerRoute("hotspot-logins", () => {
+        showView("view-hotspot-logins");
+        showPppLogins();
+    });
+    // The page used to be Hotspot Sites (#/sites); old links land here.
+    registerRoute("sites", () => navigate("hotspot-logins", { replace: true }));
     $("ppp-rows").addEventListener("click", onTableClick);
     $("ppp-search").addEventListener("input", draw);
     $("ppp-filter").addEventListener("change", draw);

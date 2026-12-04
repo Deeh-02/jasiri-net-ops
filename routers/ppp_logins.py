@@ -1,9 +1,10 @@
-"""Hotspot Sites > PPPoE logins: the CCR2004's /ppp secrets (db/ppp_logins.py).
+"""Hotspot Logins: the CCR2004's /ppp secrets (db/ppp_logins.py).
 
 Everything here needs Roles > Sites > Manage PPPoE logins (sites:manage_pppoe;
 the built-in admin always has it): the list shows which logins exist and the
 Show button reveals passwords, so even reading is behind it.
 """
+from datetime import datetime, timedelta
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -47,6 +48,8 @@ class NewLogin(Strict):
     password: str = Field(max_length=64)
     profile: str = Field(min_length=1, max_length=128)
     disabled: bool = False
+    # Nairobi time, "YYYY-MM-DDTHH:MM" (the page's date-and-time box). Empty = never.
+    expires: Optional[str] = Field(default=None, max_length=32)
 
 
 class LoginChange(Strict):
@@ -55,6 +58,8 @@ class LoginChange(Strict):
     profile: Optional[str] = Field(default=None, min_length=1, max_length=128)
     disabled: Optional[bool] = None
     disconnect: bool = False
+    # Left out = unchanged; "" = take the expiry off; else Nairobi time as above.
+    expires: Optional[str] = Field(default=None, max_length=32)
 
 
 class Disconnect(Strict):
@@ -73,14 +78,21 @@ def show_password(secret_id: str, current_user: dict = Depends(require_ppp_manag
 
 @router.post("/hotspot/ppp-logins")
 def create_login(body: NewLogin, current_user: dict = Depends(require_ppp_manager)):
-    return _run(logins.create, current_user["id"], body.name.strip(), body.password, body.profile, body.disabled)
+    return _run(logins.create, current_user["id"], body.name.strip(), body.password, body.profile, body.disabled,
+                expires_at=parse_expiry(body.expires))
 
 
 @router.patch("/hotspot/ppp-logins/{secret_id}")
 def change_login(secret_id: str, body: LoginChange, current_user: dict = Depends(require_ppp_manager)):
     name = body.name.strip() if body.name is not None else None
+    expires = parse_expiry(body.expires) if "expires" in body.model_fields_set else logins.KEEP
     return _run(logins.update, current_user["id"], _secret_id(secret_id), name=name, password=body.password,
-                profile=body.profile, disabled=body.disabled, disconnect_now=body.disconnect)
+                profile=body.profile, disabled=body.disabled, disconnect_now=body.disconnect, expires_at=expires)
+
+
+@router.delete("/hotspot/ppp-logins/{secret_id}")
+def delete_login(secret_id: str, current_user: dict = Depends(require_ppp_manager)):
+    return _run(logins.delete, current_user["id"], _secret_id(secret_id))
 
 
 @router.post("/hotspot/ppp-logins/disconnect")
@@ -91,6 +103,23 @@ def disconnect_login(body: Disconnect, current_user: dict = Depends(require_ppp_
 @router.get("/hotspot/ppp-logins/changes")
 def login_changes(login: Optional[str] = None, current_user: dict = Depends(require_ppp_manager)):
     return logins.recent_changes(login, limit=100)
+
+
+EAT = timedelta(hours=3)
+
+
+def parse_expiry(text):
+    """The page's Nairobi date and time -> naive UTC (how timestamps are
+    stored), or None for no expiry."""
+    if text is None or not text.strip():
+        return None
+    try:
+        local = datetime.fromisoformat(text.strip())
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Expiry must be a date and time.")
+    if local.tzinfo is not None or not 2020 <= local.year <= 2100:
+        raise HTTPException(status_code=400, detail="Expiry must be a date and time.")
+    return local - EAT
 
 
 def _secret_id(value):

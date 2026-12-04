@@ -1,45 +1,4 @@
-    <div class="modal-overlay" id="add-site-overlay" hidden>
-        <div class="modal-box">
-            <h3>Add Site</h3>
-            <form id="location-form" class="panel-form">
-                <input type="text" id="location-name" placeholder="Site name (e.g. Kasarani Office)" required>
-                <input type="text" id="location-contact-name" placeholder="Contact person">
-                <input type="tel" id="location-contact-phone" placeholder="Phone number">
-                <input type="text" id="location-address" placeholder="Address (optional)">
-                <label class="checkbox-row">
-                    <input type="checkbox" id="location-home-base">
-                    This is the home base
-                </label>
-                <div class="modal-actions">
-                    <button type="button" id="add-site-cancel" class="btn-secondary">Cancel</button>
-                    <button type="submit" class="btn-primary">Add Site</button>
-                </div>
-            </form>
-            <div class="form-msg" id="location-msg"></div>
-        </div>
-    </div>
-
-    <div class="modal-overlay" id="edit-site-overlay" hidden>
-        <div class="modal-box">
-            <h3>Edit Site</h3>
-            <form id="edit-site-form" class="panel-form">
-                <input type="text" id="edit-site-name" placeholder="Site name" required>
-                <input type="text" id="edit-site-contact-name" placeholder="Contact person">
-                <input type="tel" id="edit-site-contact-phone" placeholder="Phone number">
-                <input type="text" id="edit-site-address" placeholder="Address (optional)">
-                <label class="checkbox-row">
-                    <input type="checkbox" id="edit-site-home-base">
-                    This is the home base
-                </label>
-                <div class="modal-actions">
-                    <button type="button" id="edit-site-cancel" class="btn-secondary">Cancel</button>
-                    <button type="submit" class="btn-primary">Save Changes</button>
-                </div>
-            </form>
-        </div>
-    </div>
-
-    <!-- Hotspot Sites > PPPoE logins: create or change one /ppp secret on the
+    <!-- Hotspot Logins: create, change or delete one /ppp secret on the
          CCR2004 (static/js/ppp-logins.js). -->
     <div class="modal-overlay" id="ppp-overlay" hidden>
         <div class="modal-box">
@@ -58,12 +17,20 @@
                 <label class="ppp-field"><span>Profile</span>
                     <select id="ppp-profile" required></select>
                 </label>
+                <label class="ppp-field"><span>Expires (Nairobi time)</span>
+                    <span class="ppp-pw-row">
+                        <input type="datetime-local" id="ppp-expires">
+                        <button type="button" class="btn-secondary" id="ppp-expires-clear">Never</button>
+                    </span>
+                </label>
+                <p class="ppp-hint">When it passes, Ops switches the login off and disconnects the site. A later date switches it back on.</p>
                 <label class="checkbox-row"><input type="checkbox" id="ppp-enabled" checked> Switched on</label>
                 <label class="checkbox-row" id="ppp-disconnect-row" hidden>
                     <input type="checkbox" id="ppp-disconnect">
                     Disconnect now, so the change applies at once (the site drops for a few seconds)
                 </label>
                 <div class="modal-actions">
+                    <button type="button" id="ppp-delete" class="btn-secondary ppp-delete" hidden>Delete login</button>
                     <button type="button" id="ppp-cancel" class="btn-secondary">Cancel</button>
                     <button type="submit" id="ppp-save" class="btn-primary">Save</button>
                 </div>
@@ -72,36 +39,16 @@
         </div>
     </div>
 
-    <section class="view" id="view-sites" hidden>
-        <div class="page-header-row">
-            <h1 class="page-title">Hotspot <span>Sites</span></h1>
-            <div class="header-action-group">
-                <button type="button" id="add-site-open-btn" class="header-sub-link">+ Add Site</button>
-            </div>
-        </div>
-
-        <div class="table-scroll table-compact">
-            <table id="sites-table">
-                <thead>
-                    <tr>
-                        <th>Site</th>
-                        <th>Contact Person</th>
-                        <th>Phone</th>
-                        <th>Address</th>
-                        <th id="sites-actions-th">Actions</th>
-                    </tr>
-                </thead>
-                <tbody id="sites-rows" data-skeleton="5"></tbody>
-            </table>
-        </div>
-
+    <section class="view" id="view-hotspot-logins" hidden>
         <!-- The CCR2004's /ppp secrets, read live from the router (never kept
              in Ops). Needs Roles > Sites > Manage PPPoE Logins. -->
-        <section class="ppp-panel" id="ppp-panel" hidden>
-            <div class="ppp-head">
-                <h2 class="section-title">PPPoE <span>logins</span></h2>
+        <div class="page-header-row">
+            <h1 class="page-title">Hotspot <span>Logins</span></h1>
+            <div class="header-action-group">
                 <button type="button" id="ppp-new-btn" class="header-sub-link">+ New login</button>
             </div>
+        </div>
+        <div class="ppp-panel" id="ppp-panel">
             <p class="page-subtitle">Every PPPoE login on the CCR2004, read live from the router. Changes go straight to it.</p>
             <div class="ppp-radius" id="ppp-radius" hidden></div>
             <div class="toolbar">
@@ -114,6 +61,8 @@
                         <option value="online">Online</option>
                         <option value="offline">Offline</option>
                         <option value="disabled">Switched off</option>
+                        <option value="expired">Expired</option>
+                        <option value="expiring">Expiring in 7 days</option>
                     </select>
                 </label>
                 <span class="toolbar-count" id="ppp-count"></span>
@@ -122,14 +71,14 @@
             <div class="table-scroll table-compact">
                 <table id="ppp-table">
                     <thead>
-                        <tr><th>Login</th><th>Password</th><th>Profile</th><th>Site</th><th>Status</th><th>Actions</th></tr>
+                        <tr><th>Login</th><th>Password</th><th>Profile</th><th>Site</th><th>Status</th><th>Expires</th><th>Actions</th></tr>
                     </thead>
-                    <tbody id="ppp-rows" data-skeleton="6"></tbody>
+                    <tbody id="ppp-rows" data-skeleton="7"></tbody>
                 </table>
             </div>
             <details class="ppp-changes">
                 <summary>Recent changes</summary>
                 <ul id="ppp-changes"></ul>
             </details>
-        </section>
+        </div>
     </section>

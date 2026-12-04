@@ -967,6 +967,10 @@ async function load(id, kind, value) {
 
 export function initSiteDetail() {
     document.getElementById("site-detail-back-btn").addEventListener("click", () => navigate("status"));
+    // Edit site (4 Dec 2026): the Manage sites form, coming back here after.
+    document.getElementById("sr-edit-site-btn").addEventListener("click", () => {
+        if (currentId) navigate(`manage-sites/${currentId}/edit/report`);
+    });
     // The period lives in the route, so back and a pasted link both work.
     const go = (kind, value) => navigate(`site-detail/${currentId}/${kind}/${value}`);
     document.querySelectorAll("#sr-range button").forEach(b => {

@@ -6,6 +6,7 @@ local HTTPS server stands in for the CCR2004. Run from the repo root:
   venv/bin/python -m unittest tests.test_ppp_logins -v
 """
 import datetime
+from datetime import datetime as dt
 import hashlib
 import ipaddress
 import json
@@ -43,10 +44,11 @@ SITES = {"Kwamlima": {"id": 4, "name": "Kwa Mlima"}, "Stima_Hotspot": {"id": 9, 
 class AllowList(unittest.TestCase):
     def test_only_ppp_paths_and_methods(self):
         for method, path in (("GET", "ppp/secret"), ("GET", "ppp/active"), ("GET", "ppp/profile"),
-                             ("PUT", "ppp/secret"), ("PATCH", "ppp/secret/*1A"), ("DELETE", "ppp/active/*2F")):
+                             ("PUT", "ppp/secret"), ("PATCH", "ppp/secret/*1A"), ("DELETE", "ppp/active/*2F"),
+                             ("DELETE", "ppp/secret/*1A")):
             self.assertTrue(router.allowed(method, path), (method, path))
         for method, path in (("GET", "ip/firewall/filter"), ("POST", "system/script/run"),
-                             ("DELETE", "ppp/secret/*1A"), ("PATCH", "ppp/profile/*1"),
+                             ("DELETE", "ppp/profile/*1"), ("PATCH", "ppp/profile/*1"),
                              ("PUT", "ppp/active"), ("GET", "ppp/secret/../../system/reboot"),
                              ("PATCH", "ppp/secret/*1A/extra"), ("GET", "user")):
             self.assertFalse(router.allowed(method, path), (method, path))
@@ -204,11 +206,16 @@ class Changes(unittest.TestCase):
     def setUp(self):
         self.router = mock.patch.multiple(
             logins.router, secrets=mock.DEFAULT, active=mock.DEFAULT, update_secret=mock.DEFAULT,
-            create_secret=mock.DEFAULT, disconnect=mock.DEFAULT).start()
+            create_secret=mock.DEFAULT, disconnect=mock.DEFAULT, delete_secret=mock.DEFAULT).start()
         self.router["secrets"].return_value = SECRETS
         self.router["active"].return_value = ACTIVE
         self.log = mock.patch.object(logins, "_log").start()
         self.rename_site = mock.patch.object(logins, "_rename_site", return_value=True).start()
+        self.expiry = {}
+        mock.patch.object(logins, "expiries", side_effect=lambda: dict(self.expiry)).start()
+        self.save_expiry = mock.patch.object(logins, "_save_expiry").start()
+        self.drop_expiry = mock.patch.object(logins, "_drop_expiry").start()
+        self.rename_expiry = mock.patch.object(logins, "_rename_expiry").start()
 
     def tearDown(self):
         mock.patch.stopall()
@@ -254,6 +261,105 @@ class Changes(unittest.TestCase):
                                         ("Ok_Name", "a b", "php"), ("Ok_Name", "abcd1234", "")):
             with self.assertRaises(logins.LoginError):
                 logins.create(7, name, password, profile)
+
+    def test_delete_drops_the_session_then_the_login_and_its_expiry(self):
+        logins.delete(7, "*1")
+        self.router["disconnect"].assert_called_once_with("*A")
+        self.router["delete_secret"].assert_called_once_with("*1")
+        self.drop_expiry.assert_called_once_with("Kwamlima")
+        self.assertEqual(self.logged()[-1][:2], ("Kwamlima", "deleted"))
+        with self.assertRaises(logins.LoginError):
+            logins.delete(7, "*99")
+
+    def test_an_expiry_is_saved_with_a_new_login(self):
+        when = dt(2027, 1, 31, 20, 59)
+        logins.create(7, "New_Hotspot", "Xy7kPq2mR4tw", "php", expires_at=when)
+        self.save_expiry.assert_called_once_with("New_Hotspot", when, 7)
+        self.assertEqual(self.logged()[0][2]["expires_at"], "2027-01-31T20:59:00Z")
+
+    def test_setting_changing_and_clearing_an_expiry(self):
+        now = dt(2026, 12, 4, 12, 0)
+        logins.update(7, "*1", expires_at=dt(2027, 1, 1), now=now)
+        self.save_expiry.assert_called_once_with("Kwamlima", dt(2027, 1, 1), 7)
+        self.router["update_secret"].assert_not_called()          # nothing on the router changes
+        self.assertEqual(self.logged(), [("Kwamlima", "expiry", {"to": "2027-01-01T00:00:00Z"})])
+        self.expiry = {"Kwamlima": {"expires_at": dt(2027, 1, 1), "expired_at": None}}
+        logins.update(7, "*1", expires_at=None, now=now)
+        self.drop_expiry.assert_called_once_with("Kwamlima")
+        self.log.reset_mock()
+        logins.update(7, "*1", password="abcd1234", now=now)       # KEEP: expiry untouched
+        self.assertEqual(self.save_expiry.call_count, 1)
+        self.assertEqual(self.drop_expiry.call_count, 1)
+
+    def test_a_later_date_renews_an_expired_login(self):
+        now = dt(2026, 12, 4, 12, 0)
+        self.expiry = {"ACK": {"expires_at": dt(2026, 12, 1), "expired_at": dt(2026, 12, 1, 0, 1)}}
+        result = logins.update(7, "*2", expires_at=dt(2027, 1, 1), now=now)     # ACK is switched off
+        self.router["update_secret"].assert_called_once_with("*2", {"disabled": "false"})
+        self.assertEqual(result["changed"], ["renewed", "enabled"])
+
+    def test_a_rename_carries_the_expiry(self):
+        logins.update(7, "*1", name="KwaMlima_Hotspot")
+        self.rename_expiry.assert_called_once_with("Kwamlima", "KwaMlima_Hotspot")
+
+
+class Expiring(unittest.TestCase):
+    NOW = dt(2026, 12, 4, 12, 0)
+
+    def setUp(self):
+        self.router = mock.patch.multiple(logins.router, secrets=mock.DEFAULT, active=mock.DEFAULT,
+                                          update_secret=mock.DEFAULT, disconnect=mock.DEFAULT).start()
+        self.router["secrets"].return_value = SECRETS
+        self.router["active"].return_value = ACTIVE
+        self.log = mock.patch.object(logins, "_log").start()
+        self.mark = mock.patch.object(logins, "_mark_expired").start()
+
+    def tearDown(self):
+        mock.patch.stopall()
+
+    def test_a_passed_expiry_switches_off_and_disconnects(self):
+        with mock.patch.object(logins, "due", return_value=[("Kwamlima", dt(2026, 12, 4, 11, 0))]):
+            self.assertEqual(logins.expire_due(self.NOW), ["Kwamlima"])
+        self.router["update_secret"].assert_called_once_with("*1", {"disabled": "true"})
+        self.router["disconnect"].assert_called_once_with("*A")
+        self.mark.assert_called_once_with("Kwamlima", self.NOW)
+        self.assertEqual([c.args[2] for c in self.log.call_args_list], ["disconnected", "expired"])
+
+    def test_one_already_off_or_gone_is_only_marked(self):
+        with mock.patch.object(logins, "due", return_value=[("ACK", dt(2026, 12, 1)), ("Gone", dt(2026, 12, 1))]):
+            self.assertEqual(logins.expire_due(self.NOW), ["ACK", "Gone"])
+        self.router["update_secret"].assert_not_called()
+        self.assertEqual(self.mark.call_count, 2)
+
+    def test_nothing_due_asks_the_router_nothing(self):
+        with mock.patch.object(logins, "due", return_value=[]):
+            self.assertEqual(logins.expire_due(self.NOW), [])
+        self.router["secrets"].assert_not_called()
+
+    def test_the_clock_never_raises_and_waits_for_setup(self):
+        with mock.patch.object(logins.router, "configured", return_value=False), \
+                mock.patch.object(logins, "expire_due") as run:
+            logins.expire_if_due()
+        run.assert_not_called()
+        with mock.patch.object(logins.router, "configured", return_value=True), \
+                mock.patch.object(logins, "_last_expire_run", 0.0), \
+                mock.patch.object(logins, "expire_due", side_effect=router.PppRouterError("down")):
+            logins.expire_if_due()                                  # logged, not raised
+
+    def test_rows_show_expiry_and_expired(self):
+        rows, _ = logins.merge(SECRETS, ACTIVE, SITES,
+                               {"ACK": {"expires_at": dt(2026, 12, 1), "expired_at": dt(2026, 12, 1)},
+                                "Kwamlima": {"expires_at": dt(2027, 1, 1), "expired_at": None}}, now=self.NOW)
+        by = {r["name"]: r for r in rows}
+        self.assertEqual((by["ACK"]["expired"], by["ACK"]["expires_at"]), (True, "2026-12-01T00:00:00Z"))
+        self.assertEqual((by["Kwamlima"]["expired"], by["Maji_Hotspot"]["expires_at"]), (False, None))
+
+    def test_the_page_time_is_nairobi(self):
+        self.assertEqual(api.parse_expiry("2027-01-31T23:59"), dt(2027, 1, 31, 20, 59))
+        self.assertIsNone(api.parse_expiry(""))
+        for bad in ("tomorrow", "2027-01-31T23:59+03:00", "1999-01-01T00:00"):
+            with self.assertRaises(HTTPException):
+                api.parse_expiry(bad)
 
     def test_disconnect_needs_the_login_online(self):
         logins.disconnect(7, "Kwamlima")

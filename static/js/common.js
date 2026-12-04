@@ -71,7 +71,8 @@ async function loadPermissions() {
 // screen and kept its name when the real Dashboard arrived (2026-11-14).
 const ROUTE_PERMISSION_MAP = {
     dashboard: ["batteries", "view"],
-    sites: ["sites", "view"],
+    // Hotspot Logins (the CCR2004's PPPoE logins): passwords, so its own switch.
+    "hotspot-logins": ["sites", "manage_pppoe"],
     users: ["users", "view"],
     roles: ["roles", "view"],
     movements: ["movements", "view"],
@@ -250,6 +251,12 @@ function applyPermissionVisibility() {
 
     const manageSitesLinkBtn = document.getElementById("manage-sites-link-btn");
     if (manageSitesLinkBtn) manageSitesLinkBtn.hidden = !can("sites", "manage_monitoring");
+    // Sites are added and edited from Hotspot Status (4 Dec 2026): + Add Site
+    // on Status, Edit site on a site's report.
+    ["status-add-site-btn", "sr-edit-site-btn"].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.hidden = !can("sites", "manage_monitoring");
+    });
 
     const issueMaterialsLinkBtn = document.getElementById("issue-materials-link-btn");
     if (issueMaterialsLinkBtn) issueMaterialsLinkBtn.hidden = !can("inventory_transactions", "issue");
@@ -476,7 +483,7 @@ function parseRoute(hash) {
 // opens it so the current page is always visible.
 const NAV_GROUP_ROUTES = {
     ops: ["home", "dashboard"],
-    hotspot: ["status", "sites", "trends", "areas", "site-detail", "manage-sites", "packages"],
+    hotspot: ["status", "hotspot-logins", "trends", "areas", "site-detail", "manage-sites", "packages"],
     network: ["network", "olt", "network-health"],
     system: ["users", "roles"],
     inventory: ["inventory", "stock", "inventory-log", "inventory-manage"],
@@ -835,7 +842,7 @@ function renderCmdkResults(query) {
 // ---- Fragment loader: fetches every view's HTML and injects it into its
 // mount point. Loaded eagerly, all at once, at startup — the app is small
 // enough that lazy-per-nav loading isn't worth the added state-tracking. ----
-const VIEW_NAMES = ["home", "dashboard", "sites", "movements", "status", "site-detail", "trends", "areas", "manage-sites", "packages", "notifications", "alert-templates", "customers", "broadcast", "users", "roles", "settings", "inventory", "stock", "inventory-log", "issue-materials", "return-materials", "inventory-reports", "sms-status", "revenue", "revenue-overview", "inventory-manage", "network", "olt", "network-health", "activity-overview", "activity-reports", "activity-submit", "activity-manage", "finance-overview", "finance-income", "finance-expenses", "finance-performance", "finance-assets"];
+const VIEW_NAMES = ["home", "dashboard", "hotspot-logins", "movements", "status", "site-detail", "trends", "areas", "manage-sites", "packages", "notifications", "alert-templates", "customers", "broadcast", "users", "roles", "settings", "inventory", "stock", "inventory-log", "issue-materials", "return-materials", "inventory-reports", "sms-status", "revenue", "revenue-overview", "inventory-manage", "network", "olt", "network-health", "activity-overview", "activity-reports", "activity-submit", "activity-manage", "finance-overview", "finance-income", "finance-expenses", "finance-performance", "finance-assets"];
 
 export async function loadViewFragments() {
     await Promise.all(VIEW_NAMES.map(async (name) => {

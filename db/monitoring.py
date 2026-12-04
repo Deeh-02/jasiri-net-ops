@@ -1759,10 +1759,17 @@ def update_site(site_id, fields):
 
 
 def list_linkable_locations():
-    """Sites from the Sites list that a monitored site can be linked to."""
+    """Every place (the locations table), with its contact details, for
+    Manage sites: the Add/Edit form fills contact fields from it, and places
+    with no monitored site (the office, the workshop) are listed as Other
+    places. monitored: an active monitored site is linked to it."""
     with db_cursor() as (conn, cur):
-        cur.execute("SELECT id, name FROM locations ORDER BY name")
-        return [{"id": r[0], "name": r[1]} for r in cur.fetchall()]
+        cur.execute(
+            """SELECT l.id, l.name, l.contact_name, l.contact_phone, l.address, l.is_home_base, l.is_active,
+                      EXISTS (SELECT 1 FROM monitored_sites ms WHERE ms.location_id = l.id AND ms.is_active)
+               FROM locations l ORDER BY l.name""")
+        return [{"id": r[0], "name": r[1], "contact_name": r[2], "contact_phone": r[3], "address": r[4],
+                 "is_home_base": r[5], "is_active": r[6], "monitored": r[7]} for r in cur.fetchall()]
 
 
 # ---- Packages ----

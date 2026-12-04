@@ -1,11 +1,11 @@
-"""The CCR2004's PPPoE logins, through RouterOS's REST API (Hotspot Sites >
+"""The CCR2004's PPPoE logins, through RouterOS's REST API (Hotspot Logins >
 PPPoE logins; owner's call 2026-12-04, leaving FreeISPRadius).
 
 PPPoE ONLY. RouterOS can't limit a login to /ppp (a write login can change
 anything on the router), so this module is the limit: every call goes
 through _call(), which refuses any method and path not in ALLOWED. Secrets
-are read, created and edited, never deleted (disabling is the "remove");
-active sessions are read and disconnected; profiles are only read.
+are read, created, edited and deleted; active sessions are read and
+disconnected; profiles are only read.
 
 Settings (Render environment, never in the repo):
   PPP_ROUTER_URL           e.g. https://102.204.196.154:18443 (the CCR2116's
@@ -37,7 +37,7 @@ ALLOWED = (
     ("GET", re.compile(r"ppp/(secret|active|profile)")),
     ("PUT", re.compile(r"ppp/secret")),
     ("PATCH", re.compile(rf"ppp/secret/{_ID}")),
-    ("DELETE", re.compile(rf"ppp/active/{_ID}")),
+    ("DELETE", re.compile(rf"ppp/(secret|active)/{_ID}")),
 )
 # The secret fields Ops may set. Anything else (routes, local-address, ...)
 # stays as it is on the router.
@@ -177,6 +177,10 @@ def create_secret(fields):
 def update_secret(secret_id, fields):
     _check_fields(fields)
     return _call("PATCH", f"ppp/secret/{secret_id}", body=fields)
+
+
+def delete_secret(secret_id):
+    return _call("DELETE", f"ppp/secret/{secret_id}")
 
 
 def disconnect(active_id):

@@ -43,11 +43,16 @@ def delete_location(location_id):
 
 def get_all_locations():
     with db_cursor() as (conn, cur):
+        # monitored_site_id: the Hotspot Status site at this place, if any
+        # (the command palette opens its report; places without one open in
+        # Manage sites).
         cur.execute("""
-            SELECT id, name, contact_name, contact_phone, address, is_home_base
-            FROM locations
-            WHERE is_active = true
-            ORDER BY is_home_base DESC, name;
+            SELECT l.id, l.name, l.contact_name, l.contact_phone, l.address, l.is_home_base,
+                   (SELECT ms.id FROM monitored_sites ms WHERE ms.location_id = l.id AND ms.is_active
+                    ORDER BY ms.id LIMIT 1)
+            FROM locations l
+            WHERE l.is_active = true
+            ORDER BY l.is_home_base DESC, l.name;
         """)
         rows = cur.fetchall()
     return [
@@ -58,6 +63,7 @@ def get_all_locations():
             "contact_phone": r[3],
             "address": r[4],
             "is_home_base": r[5],
+            "monitored_site_id": r[6],
         }
         for r in rows
     ]

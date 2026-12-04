@@ -1,8 +1,12 @@
-"""Hotspot Sites > PPPoE logins: the CCR2004's /ppp secrets, managed from Ops
-(owner's call 2026-12-04, leaving FreeISPRadius; every login on that router
-is a site). The router holds the logins and passwords; Ops reads them live
-(db/ppp_router.py) and only keeps a change log (ppp_login_changes, migration
-0049), which never holds a password.
+"""Hotspot Logins: the CCR2004's /ppp secrets, managed from Ops (owner's
+call 2026-12-04, leaving FreeISPRadius; every login on that router is a
+site). The router holds the logins and passwords; Ops reads them live
+(db/ppp_router.py) and keeps only a change log (ppp_login_changes, migration
+0049, never a password) and expiry dates (ppp_login_expiry, 0050).
+
+Expiry: RouterOS has none for /ppp secrets, so expire_due() switches a login
+off and disconnects it once its date passes (owner's choice), on the Hotspot
+heartbeat's minute clock. A later date renews it and switches it back on.
 
 A login is tied to a site by name: monitored_sites.pppoe_username, the same
 username Hotspot Status watches. Renaming a login renames that too, so the
@@ -10,6 +14,9 @@ site's history carries on under the new name (see the 26 Nov ACK rename).
 """
 import logging
 import re
+import threading
+import time
+from datetime import datetime, timezone
 
 from psycopg2.extras import Json
 
@@ -21,6 +28,17 @@ log = logging.getLogger(__name__)
 ROUTER = router.ROUTER_NAME
 NAME = re.compile(r"[A-Za-z0-9_.@-]{1,64}")
 PASSWORD = re.compile(r"[!-~]{4,64}")           # printable, no spaces
+
+
+def _utcnow():
+    """Naive UTC, like every timestamp in the database."""
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+KEEP = object()                                  # update(): leave the expiry as it is
+EXPIRE_EVERY_SECONDS = 60
+_expire_lock = threading.Lock()
+_last_expire_run = 0.0
 
 
 class LoginError(ValueError):
@@ -54,11 +72,20 @@ def site_names():
         return {username: {"id": site_id, "name": name} for site_id, name, username in cur.fetchall()}
 
 
-def merge(secrets, sessions, sites):
-    """The page's rows from the router's secrets and active sessions and the
-    sites. Pure. on_radius: sessions online with no local secret (or that
-    RouterOS says came through RADIUS). They stop working once RADIUS is
-    switched off, so they need a local secret first."""
+def expiries():
+    """login -> {expires_at, expired_at} (naive UTC) for logins with an expiry."""
+    with db_cursor() as (_, cur):
+        cur.execute("SELECT login, expires_at, expired_at FROM ppp_login_expiry WHERE router = %s", (ROUTER,))
+        return {login: {"expires_at": at, "expired_at": done} for login, at, done in cur.fetchall()}
+
+
+def merge(secrets, sessions, sites, expiry=None, now=None):
+    """The page's rows from the router's secrets and active sessions, the
+    sites and the expiry dates. Pure. on_radius: sessions online with no
+    local secret (or that RouterOS says came through RADIUS). They stop
+    working once RADIUS is switched off, so they need a local secret first."""
+    expiry = expiry or {}
+    now = now or _utcnow()
     by_name = {s["name"]: s for s in sessions if s.get("name")}
     logins = []
     for secret in sorted(secrets, key=lambda s: (s.get("name") or "").lower()):
@@ -72,6 +99,8 @@ def merge(secrets, sessions, sites):
             "address": session.get("address") if session else None,
             "uptime": session.get("uptime") if session else None,
             "site": sites.get(secret.get("name")),
+            "expires_at": utc_iso(expiry.get(secret.get("name"), {}).get("expires_at")),
+            "expired": bool(expiry.get(secret.get("name")) and expiry[secret.get("name")]["expires_at"] <= now),
         })
     local = {s.get("name") for s in secrets}
     on_radius = [{"name": s["name"], "address": s.get("address"), "uptime": s.get("uptime"),
@@ -82,7 +111,7 @@ def merge(secrets, sessions, sites):
 
 
 def listing():
-    logins, on_radius = merge(router.secrets(), router.active(), site_names())
+    logins, on_radius = merge(router.secrets(), router.active(), site_names(), expiries())
     return {"router": ROUTER, "logins": logins, "on_radius": on_radius, "profiles": router.profiles(),
             "changes": recent_changes()}
 
@@ -110,7 +139,7 @@ def password(secret_id, user_id):
 
 # ---- Changing ----
 
-def create(user_id, name, password, profile, disabled=False):
+def create(user_id, name, password, profile, disabled=False, expires_at=None):
     check_name(name)
     check_password(password)
     if not profile:
@@ -119,14 +148,22 @@ def create(user_id, name, password, profile, disabled=False):
         raise LoginError(f"There is already a login called {name}.")
     router.create_secret({"name": name, "password": password, "profile": profile, "service": "pppoe",
                           "disabled": "true" if disabled else "false"})
-    _log(user_id, name, "created", {"profile": profile, "disabled": disabled})
+    details = {"profile": profile, "disabled": disabled}
+    if expires_at is not None:
+        _save_expiry(name, expires_at, user_id)
+        details["expires_at"] = utc_iso(expires_at)
+    _log(user_id, name, "created", details)
     return {"name": name}
 
 
-def update(user_id, secret_id, name=None, password=None, profile=None, disabled=None, disconnect_now=False):
+def update(user_id, secret_id, name=None, password=None, profile=None, disabled=None, disconnect_now=False,
+           expires_at=KEEP, now=None):
     """Changes only what differs from the router's current values. Returns
     what changed. disconnect_now drops the live session so a new password
-    or profile applies at once (the site reconnects within seconds)."""
+    or profile applies at once (the site reconnects within seconds).
+    expires_at: a naive UTC datetime, None to take the expiry off, or KEEP.
+    A later date on a login that expired renews it: it is switched back on."""
+    now = now or _utcnow()
     current = next((s for s in router.secrets() if s.get(".id") == secret_id), None)
     if current is None:
         raise LoginError("That login isn't on the router any more. Refresh the list.")
@@ -145,6 +182,14 @@ def update(user_id, secret_id, name=None, password=None, profile=None, disabled=
     if profile is not None and profile != current.get("profile"):
         fields["profile"] = profile
         changes.append(("profile", {"from": current.get("profile"), "to": profile}))
+    old_expiry = expiries().get(old_name) if expires_at is not KEEP else None
+    if expires_at is not KEEP:
+        renewing = (old_expiry and old_expiry["expired_at"] and expires_at is not None and expires_at > now
+                    and disabled is not True)
+        if renewing:
+            disabled = False                         # switched off by expiry: a later date switches it back on
+        if (old_expiry or {}).get("expires_at") != expires_at:
+            changes.append(("renewed" if renewing else "expiry", {"to": utc_iso(expires_at)}))
     if disabled is not None and disabled != _yes(current.get("disabled")):
         fields["disabled"] = "true" if disabled else "false"
         changes.append(("disabled" if disabled else "enabled", {}))
@@ -154,11 +199,32 @@ def update(user_id, secret_id, name=None, password=None, profile=None, disabled=
     if "name" in fields:
         followed = _rename_site(old_name, new_name)
         changes[0][1]["site_followed"] = followed
+        _rename_expiry(old_name, new_name)
+    if expires_at is not KEEP:
+        if expires_at is None:
+            _drop_expiry(new_name)
+        elif (old_expiry or {}).get("expires_at") != expires_at:
+            _save_expiry(new_name, expires_at, user_id)
     for action, details in changes:
         _log(user_id, new_name, action, details)
     if disconnect_now and _disconnect(user_id, (old_name, new_name)):
         changes.append(("disconnected", {}))
     return {"name": new_name, "changed": [action for action, _ in changes]}
+
+
+def delete(user_id, secret_id):
+    """Removes the login from the router for good (its session is dropped
+    first, or it would stay connected). The site's monitoring is left as it
+    is: Hotspot Status will show it down, which is the truth."""
+    current = next((s for s in router.secrets() if s.get(".id") == secret_id), None)
+    if current is None:
+        raise LoginError("That login isn't on the router any more. Refresh the list.")
+    name = current["name"]
+    _disconnect(user_id, (name,))
+    router.delete_secret(secret_id)
+    _drop_expiry(name)
+    _log(user_id, name, "deleted", {"profile": current.get("profile")})
+    return {"name": name}
 
 
 def disconnect(user_id, name):
@@ -173,6 +239,89 @@ def _disconnect(user_id, names):
         router.disconnect(session[".id"])
         _log(user_id, session["name"], "disconnected")
     return bool(sessions)
+
+
+# ---- Expiry ----
+
+def _save_expiry(name, expires_at, user_id):
+    with db_cursor() as (conn, cur):
+        cur.execute(
+            """INSERT INTO ppp_login_expiry (router, login, expires_at, expired_at, set_by, set_at)
+               VALUES (%s, %s, %s, NULL, %s, now())
+               ON CONFLICT (router, login) DO UPDATE SET
+                   expires_at = EXCLUDED.expires_at, expired_at = NULL,
+                   set_by = EXCLUDED.set_by, set_at = now()""",
+            (ROUTER, name, expires_at, user_id))
+        conn.commit()
+
+
+def _drop_expiry(name):
+    with db_cursor() as (conn, cur):
+        cur.execute("DELETE FROM ppp_login_expiry WHERE router = %s AND login = %s", (ROUTER, name))
+        conn.commit()
+
+
+def _rename_expiry(old_name, new_name):
+    with db_cursor() as (conn, cur):
+        cur.execute("UPDATE ppp_login_expiry SET login = %s WHERE router = %s AND login = %s",
+                    (new_name, ROUTER, old_name))
+        conn.commit()
+
+
+def due(now):
+    """Logins whose expiry has passed and that Ops hasn't switched off yet."""
+    with db_cursor() as (_, cur):
+        cur.execute("""SELECT login, expires_at FROM ppp_login_expiry
+                       WHERE router = %s AND expired_at IS NULL AND expires_at <= %s ORDER BY expires_at""",
+                    (ROUTER, now))
+        return cur.fetchall()
+
+
+def _mark_expired(name, now):
+    with db_cursor() as (conn, cur):
+        cur.execute("UPDATE ppp_login_expiry SET expired_at = %s WHERE router = %s AND login = %s",
+                    (now, ROUTER, name))
+        conn.commit()
+
+
+def expire_due(now=None):
+    """Switches off and disconnects every login whose expiry has passed.
+    Returns the names. A router error stops the run; the next one retries."""
+    now = now or _utcnow()
+    rows = due(now)
+    if not rows:
+        return []
+    secrets = {s.get("name"): s for s in router.secrets()}
+    done = []
+    for name, expires_at in rows:
+        secret = secrets.get(name)
+        if secret is not None and not _yes(secret.get("disabled")):
+            router.update_secret(secret[".id"], {"disabled": "true"})
+        if secret is not None:
+            _disconnect(None, (name,))
+        _mark_expired(name, now)
+        _log(None, name, "expired", {"expires_at": utc_iso(expires_at), "found": secret is not None})
+        done.append(name)
+    return done
+
+
+def expire_if_due():
+    """The minute clock (called after each Hotspot heartbeat). At most once a
+    minute, one at a time, only once the router is set up; never raises."""
+    global _last_expire_run
+    if not router.configured() or time.monotonic() - _last_expire_run < EXPIRE_EVERY_SECONDS:
+        return
+    if not _expire_lock.acquire(blocking=False):
+        return
+    try:
+        _last_expire_run = time.monotonic()
+        expired = expire_due()
+        if expired:
+            log.info("ppp logins: expired %s", ", ".join(expired))
+    except Exception:
+        log.exception("ppp logins: the expiry run failed; it tries again in a minute")
+    finally:
+        _expire_lock.release()
 
 
 def _rename_site(old_name, new_name):

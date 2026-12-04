@@ -1,13 +1,23 @@
 import {
     authHeaders, editIconSvg, viewIconSvg,
-    showView, navigate, registerRoute, confirmDialog, stateRow
+    showView, navigate, registerRoute, confirmDialog, stateRow, can
 } from "./common.js";
+
+// Manage sites is where every site is added and edited (4 Dec 2026; there is
+// no separate Sites page any more). A hotspot site is a monitored site plus
+// its place (locations: name, contact person, phone, address); an "other
+// place" (the office, the workshop) is a place with no monitoring, there for
+// batteries. One form does both: the place is saved through /locations, the
+// monitoring through /monitoring/sites.
 
 let sitesCache = [];
 let locationsCache = [];
 let inboxCache = [];
 let ignoredCache = [];
 let editSiteId = null;
+let editPlaceId = null;          // editing an other place (a location id)
+let formKind = "hotspot";        // "hotspot" or "place"
+let returnTo = "manage-sites";   // where Save and Cancel go back to
 let pendingInboxItem = null;
 
 function esc(value) {
@@ -35,6 +45,36 @@ async function loadManageSites() {
     renderInbox();
     renderIgnored();
     renderSites();
+    renderPlaces();
+}
+
+function placeById(id) {
+    return locationsCache.find(l => String(l.id) === String(id)) || null;
+}
+
+/* ---- Other places: active places with no monitored site ---- */
+
+function renderPlaces() {
+    const tbody = document.getElementById("manage-places-rows");
+    if (!tbody) return;
+    const places = locationsCache.filter(l => l.is_active && !l.monitored);
+    if (!places.length) {
+        tbody.innerHTML = stateRow(5, "empty", "No other places. Add one with + Add Site, then Other place.");
+        return;
+    }
+    tbody.innerHTML = places.map(l => `
+        <tr>
+            <td>${esc(l.name)}${l.is_home_base ? ` <span class="hb-tag">HB</span>` : ""}</td>
+            <td>${l.contact_name ? esc(l.contact_name) : "<span class='dim-cell'>&ndash;</span>"}</td>
+            <td>${l.contact_phone ? esc(l.contact_phone) : "<span class='dim-cell'>&ndash;</span>"}</td>
+            <td>${l.address ? esc(l.address) : "<span class='dim-cell'>&ndash;</span>"}</td>
+            <td><div class="site-row-actions">
+                <button type="button" class="edit-place-btn" data-id="${l.id}" title="Edit place">${editIconSvg()}</button>
+            </div></td>
+        </tr>`).join("");
+    tbody.querySelectorAll(".edit-place-btn").forEach(btn => {
+        btn.addEventListener("click", () => navigate(`manage-sites/place/${btn.dataset.id}/edit`));
+    });
 }
 
 /* ---- The inbox. This is what makes adding a site a click rather than a
@@ -206,16 +246,45 @@ function setLiveness(value) {
     pppoe.required = value === "pppoe";
 }
 
+/* A hotspot site is usually a new place; "Same place as" links it to one
+   that already exists without monitoring (or keeps the one it has). */
 function fillLocations(selectedId) {
     const select = document.getElementById("site-form-location");
-    select.innerHTML = '<option value="">Not linked to a site in Sites</option>';
-    locationsCache.forEach(l => {
-        const opt = document.createElement("option");
-        opt.value = String(l.id);
-        opt.textContent = l.name;
-        select.appendChild(opt);
-    });
+    select.innerHTML = '<option value="">A new place</option>';
+    locationsCache
+        .filter(l => (l.is_active && !l.monitored) || String(l.id) === String(selectedId))
+        .forEach(l => {
+            const opt = document.createElement("option");
+            opt.value = String(l.id);
+            opt.textContent = `Same place as: ${l.name}`;
+            select.appendChild(opt);
+        });
     select.value = selectedId == null ? "" : String(selectedId);
+}
+
+function fillContact(place) {
+    document.getElementById("site-form-contact-name").value = place?.contact_name || "";
+    document.getElementById("site-form-contact-phone").value = place?.contact_phone || "";
+    document.getElementById("site-form-address").value = place?.address || "";
+    document.getElementById("site-form-home-base").checked = !!place?.is_home_base;
+}
+
+function setKind(kind, { canChange = true } = {}) {
+    formKind = kind;
+    const kindBox = document.getElementById("site-form-kind");
+    kindBox.hidden = !canChange;
+    kindBox.querySelectorAll(".liveness-opt").forEach(btn => btn.classList.toggle("is-on", btn.dataset.kind === kind));
+    const hotspot = kind === "hotspot";
+    document.getElementById("site-form-hotspot").hidden = !hotspot;
+    document.getElementById("site-form-location").hidden = !hotspot;
+    document.getElementById("site-form-home-base-row").hidden = hotspot;
+    document.getElementById("site-form-name").required = !hotspot;
+    const pppoe = document.getElementById("site-form-pppoe");
+    pppoe.required = hotspot && selectedLiveness() === "pppoe";
+    // Contact details live on the place: adding one needs Sites > Add,
+    // changing one Sites > Edit.
+    const placeId = editPlaceId || (hotspot ? document.getElementById("site-form-location").value : null);
+    document.getElementById("site-form-contact").hidden = !can("sites", placeId ? "edit" : "add");
 }
 
 async function openSiteForm(siteId, inboxItemId) {
@@ -224,7 +293,10 @@ async function openSiteForm(siteId, inboxItemId) {
     const form = document.getElementById("site-form");
     form.reset();
     editSiteId = null;
+    editPlaceId = null;
     pendingInboxItem = null;
+    document.getElementById("site-form-msg").textContent = "";
+    document.getElementById("site-form-delete").hidden = true;
 
     const origin = document.getElementById("site-form-origin");
     origin.hidden = true;
@@ -233,17 +305,22 @@ async function openSiteForm(siteId, inboxItemId) {
         const site = sitesCache.find(s => String(s.id) === String(siteId));
         if (!site) return navigate("manage-sites");
         editSiteId = site.id;
+        const place = placeById(site.location_id);
         document.getElementById("site-form-title").textContent = "Edit Site";
-        document.getElementById("site-form-name").value = site.name || "";
+        document.getElementById("site-form-name").value = place?.name || site.name || "";
         document.getElementById("site-form-vlan").value = site.vlan_id == null ? "" : site.vlan_id;
         document.getElementById("site-form-pppoe").value = site.pppoe_username || "";
         document.getElementById("site-form-notes").value = site.notes || "";
         fillLocations(site.location_id);
+        fillContact(place);
         setLiveness(site.liveness_source === "activity" ? "activity" : "pppoe");
+        setKind("hotspot", { canChange: false });
         return;
     }
 
     document.getElementById("site-form-title").textContent = "Add Site";
+    fillContact(null);
+    setKind("hotspot");
     const item = inboxCache.find(i => String(i.id) === String(inboxItemId));
 
     if (item) {
@@ -261,20 +338,96 @@ async function openSiteForm(siteId, inboxItemId) {
         }
 
         const guess = suggestLocation(label);
-        fillLocations(guess ? guess.id : null);
-        if (!guess) document.getElementById("site-form-name").value = label.replace(/_?[Hh]otspot$/, "").replace(/_/g, " ");
+        const linkable = guess && guess.is_active && !guess.monitored ? guess : null;
+        fillLocations(linkable ? linkable.id : null);
+        fillContact(linkable);
+        document.getElementById("site-form-name").value = linkable ? linkable.name
+            : (guess ? guess.name : label.replace(/_?[Hh]otspot$/, "").replace(/_/g, " "));
+        setKind("hotspot", { canChange: false });
         return;
     }
 
     fillLocations(null);
     setLiveness("pppoe");
+    setKind("hotspot");
+}
+
+async function openPlaceForm(placeId) {
+    if (sitesCache.length === 0 && locationsCache.length === 0) await loadManageSites();
+    const place = placeById(placeId);
+    if (!place) return navigate("manage-sites");
+    document.getElementById("site-form").reset();
+    editSiteId = null;
+    editPlaceId = place.id;
+    pendingInboxItem = null;
+    document.getElementById("site-form-msg").textContent = "";
+    document.getElementById("site-form-origin").hidden = true;
+    document.getElementById("site-form-title").textContent = "Edit Place";
+    document.getElementById("site-form-name").value = place.name || "";
+    fillContact(place);
+    setKind("place", { canChange: false });
+    document.getElementById("site-form-delete").hidden = !can("sites", "delete");
+}
+
+async function send(path, method, body) {
+    const res = await fetch(path, {
+        method,
+        headers: authHeaders(body ? { "Content-Type": "application/json" } : {}),
+        body: body ? JSON.stringify(body) : undefined,
+    });
+    if (res.ok) return res.json().catch(() => ({}));
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || `Could not save (server said ${res.status})`);
+}
+
+function contactBody(name, place) {
+    return {
+        name,
+        contact_name: document.getElementById("site-form-contact-name").value.trim() || null,
+        contact_phone: document.getElementById("site-form-contact-phone").value.trim() || null,
+        address: document.getElementById("site-form-address").value.trim() || null,
+        // A hotspot site's form has no home-base box: keep what the place has.
+        is_home_base: formKind === "place" ? document.getElementById("site-form-home-base").checked : !!place?.is_home_base,
+    };
+}
+
+async function submitPlace(name) {
+    if (!name) return showFormError("Give the place a name.");
+    const place = editPlaceId ? placeById(editPlaceId) : null;
+    try {
+        if (editPlaceId) await send(`/locations/${editPlaceId}`, "PATCH", contactBody(name, place));
+        else await send("/locations", "POST", contactBody(name, null));
+    } catch (err) {
+        return showFormError(err.message);
+    }
+    await loadManageSites();
+    navigate(returnTo);
+}
+
+async function deletePlace() {
+    const place = placeById(editPlaceId);
+    if (!place) return;
+    const ok = await confirmDialog({
+        title: `Delete "${place.name}"?`, danger: true, confirmLabel: "Delete place",
+        message: "It leaves every list. Its battery history stays.",
+    });
+    if (!ok) return;
+    try {
+        await send(`/locations/${place.id}`, "DELETE");
+    } catch (err) {
+        return showFormError(err.message);
+    }
+    await loadManageSites();
+    navigate("manage-sites");
 }
 
 async function submitSiteForm(event) {
     event.preventDefault();
     document.getElementById("site-form-msg").textContent = "";
+    const typedName = document.getElementById("site-form-name").value.trim();
+    if (formKind === "place") return submitPlace(typedName);
 
-    const locationValue = document.getElementById("site-form-location").value;
+    let locationValue = document.getElementById("site-form-location").value;
     const vlanValue = document.getElementById("site-form-vlan").value;
     const liveness = selectedLiveness();
     // The PPPoE box keeps its text while hidden, so read it only when it is
@@ -292,33 +445,30 @@ async function submitSiteForm(event) {
         notes: document.getElementById("site-form-notes").value.trim() || null,
     };
 
-    let res;
+    // The place first (name and contact details), so the monitored site can
+    // be linked to it. A place made here is taken out again if the site then
+    // fails to save, so a refused site leaves nothing behind.
+    let createdPlace = null;
+    const contactShown = !document.getElementById("site-form-contact").hidden;
     try {
-    if (editSiteId) {
-        res = await fetch(`/monitoring/sites/${editSiteId}`, {
-            method: "PATCH",
-            headers: authHeaders({ "Content-Type": "application/json" }),
-            body: JSON.stringify(body),
-        });
-    } else {
-        res = await fetch("/monitoring/sites", {
-            method: "POST",
-            headers: authHeaders({ "Content-Type": "application/json" }),
-            body: JSON.stringify({ ...body, inbox_item_id: pendingInboxItem }),
-        });
-    }
+        if (contactShown && typedName) {
+            if (locationValue) {
+                await send(`/locations/${locationValue}`, "PATCH", contactBody(typedName, placeById(locationValue)));
+            } else {
+                createdPlace = await send("/locations", "POST", contactBody(typedName, null));
+                locationValue = String(createdPlace.id);
+                body.location_id = createdPlace.id;
+            }
+        }
+        if (editSiteId) await send(`/monitoring/sites/${editSiteId}`, "PATCH", body);
+        else await send("/monitoring/sites", "POST", { ...body, inbox_item_id: pendingInboxItem });
     } catch (err) {
-        showFormError("Could not reach the server");
+        if (createdPlace) await send(`/locations/${createdPlace.id}`, "DELETE").catch(() => {});
+        showFormError(err.message === "Failed to fetch" ? "Could not reach the server" : err.message);
         return;
     }
-
-    if (res.ok) {
-        await loadManageSites();
-        navigate("manage-sites");
-        return;
-    }
-    const err = await res.json().catch(() => ({}));
-    showFormError(err.detail || `Could not save that site (server said ${res.status})`);
+    await loadManageSites();
+    navigate(returnTo);
 }
 
 /* showMessage clears itself after 3s and sits under the buttons; a refusal
@@ -334,16 +484,33 @@ function showFormError(text) {
 export function initManageSites() {
     document.getElementById("manage-sites-link-btn").addEventListener("click", () => navigate("manage-sites"));
     document.getElementById("manage-site-add-btn").addEventListener("click", () => navigate("manage-sites/new"));
-    document.getElementById("site-form-cancel").addEventListener("click", () => navigate("manage-sites"));
+    document.getElementById("status-add-site-btn").addEventListener("click", () => navigate("manage-sites/new"));
+    document.getElementById("site-form-cancel").addEventListener("click", () => navigate(returnTo));
+    document.getElementById("site-form-delete").addEventListener("click", deletePlace);
     document.getElementById("site-form").addEventListener("submit", submitSiteForm);
+    document.querySelectorAll("#site-form-kind .liveness-opt").forEach(btn => {
+        btn.addEventListener("click", () => setKind(btn.dataset.kind));
+    });
+    document.getElementById("site-form-location").addEventListener("change", (e) => {
+        const place = placeById(e.target.value);
+        fillContact(place);
+        if (place) document.getElementById("site-form-name").value = place.name;
+        setKind(formKind, { canChange: !document.getElementById("site-form-kind").hidden });
+    });
 
     document.querySelectorAll("#site-form-liveness .liveness-opt").forEach(btn => {
         btn.addEventListener("click", () => setLiveness(btn.dataset.value));
     });
 
     registerRoute("manage-sites", async (params) => {
+        // .../edit/report: opened from the site's report (Edit site), so
+        // Save and Cancel go back there.
+        returnTo = params[2] === "report" && params[1] === "edit" ? `site-detail/${params[0]}` : "manage-sites";
         if (params[0] === "new") {
             await openSiteForm(null, params[1]);
+            showView("view-site-form");
+        } else if (params[0] === "place" && params[1]) {
+            await openPlaceForm(params[1]);
             showView("view-site-form");
         } else if (params[0] && params[1] === "edit") {
             await openSiteForm(params[0], null);
