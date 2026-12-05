@@ -2785,9 +2785,12 @@ button[aria-busy="true"]::after {
 .theme-switching::view-transition-new(root) { z-index: 1; clip-path: inset(50%); }
 
 /* ---- Light theme: the few things tokens alone don't cover ---- */
+/* The soft green glow spreads down from the top bar's bottom border, as in
+   dark. It used to sit above the top of the screen (72% -160px), where on
+   white almost none of it showed (owner, 5 Dec 2026). */
 :root[data-theme="light"] body {
     background-image:
-        radial-gradient(1100px 520px at 72% -160px, color-mix(in srgb, var(--accent) 9%, transparent), transparent 70%),
+        radial-gradient(1400px 380px at 62% 73px, color-mix(in srgb, var(--accent) 12%, transparent), transparent 70%),
         radial-gradient(var(--dot) 1px, transparent 1px);
 }
 /* Cards lifted off the page by a soft shadow, in both themes (white on grey
@@ -2860,17 +2863,65 @@ button[aria-busy="true"]::after {
 #site-form-kind { margin-bottom: 8px; }
 
 
-/* ---- Glass cards (Settings > Appearance > Cards: Glass; 5 Dec 2026) ----
-   The same glass as the top bar (.global-topbar): --glass, 80% black in
-   dark and 80% white in light, over a 14px blur that strengthens the
-   colours behind it by 1.4. The owner asked for the cards to match the top
-   bar. Borders and shadows stay the cards' own. A first version was much
-   clearer, with blue and purple light added behind the page; the owner
-   wanted the page's colours left as they were.
-   Only cards: menus, modals, inputs and table headers stay solid, since
-   text scrolling under them would show through. */
-:root[data-cards="glass"] :is(.stat-card, .summary-item, .skeleton-card, .home-kpi, .home-card, .fleet-kpi, .fleet-card, .sr-kpi, .sr-card, .rev-card, .rev-tile, .rev-summary, .rev-trend, .rev-finding, .rev-alert, .rev-income-chart-wrap, .fin-card, .fin-kpi, .fin-ast-card, .fin-exp-card, .net-card, .net-hero, .olt-card, .olt-los-card, .olt-facts, .olt-graph, .nh-tile, .nh-graph, .nh-device, .nh-settings, .nh-guide, .status-hero, .status-problem, .status-alert, .act-card, .act-panel, .template-card, .perm-section, .customers-import-card, .inbox-block, .ignored-block) {
-    background: var(--glass);
-    -webkit-backdrop-filter: saturate(1.4) blur(14px);
-    backdrop-filter: saturate(1.4) blur(14px);
+/* ---- Glass (Settings > Appearance > Cards: Glass; 5 Dec 2026) ----
+   Frosted, see-through surfaces in the style of Apple's glass: what's behind
+   shows through blurred and a little brighter, with a lit top edge. Cards
+   and tables are clear glass; the top bar and the sidebar are the same
+   glass with a little more body, since page content slides under the top
+   bar on a phone and the sidebar opens over the page there.
+   History: blue and purple light behind the page came out (owner wanted the
+   page's own colours); the cards were briefly the top bar's 80% glass,
+   then back to this (owner: "make them back to glass").
+   Menus, modals and inputs stay solid. */
+:root[data-cards="glass"] {
+    --glass-fill: linear-gradient(150deg, rgba(255, 255, 255, 0.10), rgba(255, 255, 255, 0.03) 45%, rgba(255, 255, 255, 0.05));
+    --glass-chrome: linear-gradient(180deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.03)), rgba(0, 0, 0, 0.45);
+    --glass-filter: blur(22px) saturate(170%);
+    --glass-edge: rgba(255, 255, 255, 0.10);
+    --glass-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), inset 0 -1px 0 rgba(255, 255, 255, 0.03), 0 10px 34px rgba(0, 0, 0, 0.38);
+    /* Tables: rows tinted, not painted, so the glass shows through them. */
+    --table-bg: transparent;
+    --table-head: rgba(255, 255, 255, 0.04);
+    --row-alt: rgba(255, 255, 255, 0.025);
+    --row-hover: color-mix(in srgb, var(--accent) 9%, transparent);
+}
+:root[data-theme="light"][data-cards="glass"] {
+    --glass-fill: linear-gradient(150deg, rgba(255, 255, 255, 0.78), rgba(255, 255, 255, 0.52) 45%, rgba(255, 255, 255, 0.62));
+    --glass-chrome: linear-gradient(180deg, rgba(255, 255, 255, 0.72), rgba(255, 255, 255, 0.58));
+    --glass-edge: rgba(255, 255, 255, 0.85);
+    --glass-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 1px 2px rgba(16, 24, 40, 0.05), 0 10px 30px -10px rgba(16, 24, 40, 0.16);
+    --table-head: rgba(16, 24, 40, 0.035);
+    --row-alt: rgba(16, 24, 40, 0.018);
+}
+
+/* Cards and table panels. */
+:root[data-cards="glass"] :is(.stat-card, .summary-item, .skeleton-card, .home-kpi, .home-card, .fleet-kpi, .fleet-card, .sr-kpi, .sr-card, .rev-card, .rev-tile, .rev-summary, .rev-trend, .rev-finding, .rev-alert, .rev-income-chart-wrap, .fin-card, .fin-kpi, .fin-ast-card, .fin-exp-card, .net-card, .net-hero, .olt-card, .olt-los-card, .olt-facts, .olt-graph, .nh-tile, .nh-graph, .nh-device, .nh-settings, .nh-guide, .status-hero, .status-problem, .status-alert, .act-card, .act-panel, .template-card, .perm-section, .customers-import-card, .inbox-block, .ignored-block, .table-scroll) {
+    background: var(--glass-fill);
+    -webkit-backdrop-filter: var(--glass-filter);
+    backdrop-filter: var(--glass-filter);
+    border-color: var(--glass-edge);
+    box-shadow: var(--glass-shadow);
+}
+/* A table already in a glass panel is clear; one on its own gets the panel's glass. */
+:root[data-cards="glass"] table { background: var(--glass-fill); }
+:root[data-cards="glass"] .table-scroll > table { background: transparent; }
+
+/* The top bar and the sidebar. */
+:root[data-cards="glass"] :is(.global-topbar, .sidebar) {
+    background: var(--glass-chrome);
+    -webkit-backdrop-filter: var(--glass-filter);
+    backdrop-filter: var(--glass-filter);
+}
+:root[data-cards="glass"] .global-topbar { box-shadow: inset 0 -1px 0 rgba(255, 255, 255, 0.04); }
+
+/* Phones: a table's pinned header and first column have cells sliding
+   under them, and browsers don't blur behind table cells, so those stay
+   solid, in a shade close to the glass rows around them. */
+@media (max-width: 760px) {
+    :root[data-cards="glass"] { --pinned: #0e0f10; --pinned-alt: #121314; }
+    :root[data-theme="light"][data-cards="glass"] { --pinned: #fbfbfc; --pinned-alt: #f7f8f9; }
+    :root[data-cards="glass"] :is(.table-scroll thead th, td.col-frozen, .table-scroll thead th.col-frozen,
+        .table-compact td:first-child, .table-compact thead th:first-child) { background: var(--pinned); }
+    :root[data-cards="glass"] :is(.table-compact tbody tr:nth-child(even) td:first-child, tbody tr:nth-child(even) td.col-frozen) { background: var(--pinned-alt); }
+    :root[data-cards="glass"] :is(.table-compact tbody tr:hover td:first-child, tbody tr:hover td.col-frozen) { background: color-mix(in srgb, var(--accent) 9%, var(--pinned)); }
 }
