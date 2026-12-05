@@ -1028,6 +1028,14 @@ button.summary-item:active:not(:disabled) { transform: scale(0.98); }
 
 :root { --enter-ease: cubic-bezier(0.16, 1, 0.3, 1); }
 
+/* A figure's digits rolling into place (motion.js roll). The number stays on
+   one line, as its plain text does; each digit moves inside a slot exactly
+   its own size, clipped top and bottom, so nothing around it shifts. Being
+   inline-blocks without overflow, the slots keep the text's baseline. */
+.roll-run { white-space: nowrap; }
+.roll-slot { display: inline-block; clip-path: inset(0 -0.1em); }
+.roll-digit { display: inline-block; }
+
 .view-ghost {
     position: absolute;
     left: 0;

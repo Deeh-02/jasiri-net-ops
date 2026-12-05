@@ -2,8 +2,8 @@
 //  1. A highlight that SLIDES to the current item instead of jumping: the
 //     sidebar's current page, the underline of a tab bar, the pressed button
 //     of a Day/Week/Month toggle.
-//  2. Numbers that count up to their value when a page opens, and roll from
-//     the old value to the new one when a live refresh changes them.
+//  2. Numbers whose digits roll up into place when a page opens, and roll
+//     the changed digits when a live refresh changes them.
 // The blur-in of a page's content is CSS (.view.is-entering, common.css).
 // Everything here is decoration: with animations switched off in Settings
 // (theme.js, data-motion="off") nothing moves, and
@@ -145,7 +145,7 @@ export function leavingView(view) {
 }
 
 export function enteringView(view) {
-    // The blur-in (CSS) and the first count-up only happen while a page opens,
+    // The blur-in (CSS) and the first roll of the figures only happen while a page opens,
     // never on a live refresh.
     view.classList.add("is-entering");
     clearTimeout(view._entering);
@@ -179,7 +179,7 @@ export function enteringView(view) {
     }
     ghost = null;
 
-    // Its figures count up on every visit, including ones still on screen
+    // Its figures roll in on every visit, including ones still on screen
     // from last time (the page won't redraw a figure that hasn't changed).
     view.querySelectorAll(COUNTED).forEach(f => {
         SHOWN.delete(f);
@@ -206,7 +206,7 @@ const COUNTED = ".stat-value, .home-kpi-value, .home-figure > b, .rev-card-value
 let enterDelay = 0;               // ms the new page waits for the old one to blur away
 const NUMBER = /^(\D*?)(\d[\d,]*)(\.\d+)?(\D*)$/s;
 const SHOWN = new WeakMap();       // element -> the text the page last gave it
-const ROLLING = new WeakMap();     // element -> the frame id of its roll
+const ROLLING = new WeakMap();     // element -> the digit animations of its roll
 
 function parse(text) {
     const m = NUMBER.exec(text);
@@ -223,29 +223,73 @@ function format(n, shape) {
     return shape.pre + whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",") + (frac ? `.${frac}` : "") + shape.post;
 }
 
-// Roll `el` from one number to the text the page just set. The page's own
-// text is always what's left at the end, exactly as it wrote it.
+// Roll `el` to the text the page just set: the final text is on screen from
+// the first frame, and its digits slide up into place from below (down from
+// above when a live refresh lowers the number). It used to count through the
+// numbers in between, and those were narrower than the final one: "KES 1,234"
+// fitted on one line where "KES 62,390" wraps, so cards grew and shrank as
+// they counted and pushed the page up and down (owner, 4 Dec 2026). A digit
+// only moves inside its own slot, so nothing around it can shift.
+// The page's own text is always what's left at the end, exactly as it wrote it.
 function roll(el, final, fromValue, wait = 0) {
+    stopRoll(el);
     const shape = parse(final);
-    cancelAnimationFrame(ROLLING.get(el));
     if (!shape || reduced() || shape.value === fromValue || document.hidden) return;
-    const start = performance.now() + wait, length = wait ? 1300 : 800;
-    let written = final;
-    const step = now => {
-        if (!el.isConnected || el.textContent !== written) return;     // the page wrote something newer: leave it
-        const t = Math.max(0, Math.min(1, (now - start) / length));
-        const eased = 1 - Math.pow(1 - t, 3);
-        written = t === 1 ? final : format(fromValue + (shape.value - fromValue) * eased, shape);
-        el.textContent = written;
-        SHOWN.set(el, final);
-        ownWrite(el);                                                   // our own write isn't news
-        if (t < 1) ROLLING.set(el, requestAnimationFrame(step));
+    const m = NUMBER.exec(final);
+    const digits = m[2] + (m[3] || "");
+    // The old number in the new number's shape, lined up from the right, so a
+    // live refresh moves only the digits that changed ("1,204" -> "1,210": two).
+    const was = fromValue ? NUMBER.exec(format(fromValue, shape)) : null;
+    const before = was ? was[2] + (was[3] || "") : "";
+    const sameLength = before.length === digits.length;
+    const down = shape.value < fromValue;
+
+    const run = document.createElement("span");
+    run.className = "roll-run";
+    const moving = [];
+    [...digits].forEach((ch, i) => {
+        if (!/\d/.test(ch) || (sameLength && before[i] === ch)) { run.append(ch); return; }
+        const slot = document.createElement("span"), digit = document.createElement("span");
+        slot.className = "roll-slot";
+        digit.className = "roll-digit";
+        digit.textContent = ch;
+        slot.append(digit);
+        run.append(slot);
+        moving.push(digit);
+    });
+    el.replaceChildren(m[1], run, m[4]);
+    el.normalize();
+    ownWrite(el);
+    const written = el.textContent;                    // the same as `final`
+
+    const length = wait ? 900 : 600, stagger = Math.min(70, 420 / Math.max(1, moving.length));
+    const from = down ? "-105%" : "105%";
+    const animations = moving.map((d, i) => d.animate(
+        [{ transform: `translateY(${from})`, opacity: 0 }, { transform: "none", opacity: 1 }],
+        { duration: length, delay: wait + i * stagger, easing: "cubic-bezier(0.16, 1, 0.3, 1)", fill: "backwards" },
+    ));
+    const done = () => {
+        if (ROLLING.get(el)?.animations !== animations) return;
+        ROLLING.delete(el);
+        // Back to plain text, unless the page wrote something newer meanwhile.
+        if (el.isConnected && el.contains(run) && el.textContent === written) {
+            el.textContent = final;
+            ownWrite(el);
+        }
     };
-    step(start);
+    ROLLING.set(el, { animations });
+    Promise.all(animations.map(a => a.finished)).then(done, done);
+}
+
+function stopRoll(el) {
+    const rolling = ROLLING.get(el);
+    if (!rolling) return;
+    ROLLING.delete(el);
+    rolling.animations.forEach(a => a.cancel());
 }
 
 function noticed(el) {
-    if (el.childElementCount) return;                // only plain-text figures
+    if (el.childElementCount) return;                // only plain-text figures (or one mid-roll)
     const text = el.textContent;
     const before = SHOWN.get(el);
     if (before === text) return;
@@ -263,7 +307,7 @@ function noticed(el) {
 let counts = null;
 const SLIDER_ATTRS = new Set(["class", "aria-pressed", "aria-selected", "hidden"]);
 
-// Drop the change notices our own count-up write to `el` just made, and act
+// Drop the change notices our own roll write to `el` just made, and act
 // on anything else that was waiting. It used to drop everything waiting: a
 // page change made in the same moment (the sidebar marking Batteries as the
 // current page) was thrown away with it, and the sidebar highlight stayed on
