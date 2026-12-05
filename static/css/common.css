@@ -3057,6 +3057,14 @@ button[aria-busy="true"]::after {
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 4px 14px -6px color-mix(in srgb, var(--danger) 35%, transparent);
 }
 
+/* Phones: behind the open menu the page is frosted, not only darkened.
+   It fades with the backdrop, since opacity applies after the blur. */
+:root[data-cards="glass"] .sidebar-backdrop {
+    background: color-mix(in srgb, var(--scrim) 60%, transparent);
+    -webkit-backdrop-filter: blur(10px) saturate(140%);
+    backdrop-filter: blur(10px) saturate(140%);
+}
+
 /* Tab bars (5 Dec 2026): a glass track, the current tab a green pill in
    place of the underline. The sliding highlight (motion.js) already covers
    the whole tab, so it becomes the pill and glides between tabs. */
