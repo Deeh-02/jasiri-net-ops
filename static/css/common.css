@@ -2879,6 +2879,16 @@ button[aria-busy="true"]::after {
     --glass-filter: blur(22px) saturate(170%);
     --glass-edge: rgba(255, 255, 255, 0.10);
     --glass-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), inset 0 -1px 0 rgba(255, 255, 255, 0.03), 0 10px 34px rgba(0, 0, 0, 0.38);
+    /* Tables: more glass than a card (owner: tables "barely seem touched"),
+       a brighter sheen from the top-left and a stronger lit edge. */
+    --glass-table: linear-gradient(150deg, rgba(255, 255, 255, 0.15), rgba(255, 255, 255, 0.05) 35%, rgba(255, 255, 255, 0.03) 65%, rgba(255, 255, 255, 0.08));
+    --glass-table-edge: rgba(255, 255, 255, 0.14);
+    --glass-table-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), inset 1px 0 0 rgba(255, 255, 255, 0.05), 0 12px 38px rgba(0, 0, 0, 0.42);
+    /* Modals and dropdowns float over busy content, so they're frosted
+       thicker than a card to keep their text readable. */
+    --glass-float: linear-gradient(150deg, rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.04) 45%, rgba(255, 255, 255, 0.07)), rgba(18, 19, 21, 0.62);
+    --glass-float-filter: blur(28px) saturate(180%);
+    --glass-float-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 18px 50px rgba(0, 0, 0, 0.5);
     /* Tables: rows tinted, not painted, so the glass shows through them. */
     --table-bg: transparent;
     --table-head: rgba(255, 255, 255, 0.04);
@@ -2890,29 +2900,87 @@ button[aria-busy="true"]::after {
     --glass-chrome: linear-gradient(180deg, rgba(255, 255, 255, 0.72), rgba(255, 255, 255, 0.58));
     --glass-edge: rgba(255, 255, 255, 0.85);
     --glass-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 1px 2px rgba(16, 24, 40, 0.05), 0 10px 30px -10px rgba(16, 24, 40, 0.16);
-    --table-head: rgba(16, 24, 40, 0.035);
-    --row-alt: rgba(16, 24, 40, 0.018);
+    --glass-table: linear-gradient(150deg, rgba(255, 255, 255, 0.70), rgba(255, 255, 255, 0.34) 40%, rgba(255, 255, 255, 0.22) 70%, rgba(255, 255, 255, 0.45));
+    --glass-table-edge: rgba(255, 255, 255, 0.95);
+    --glass-table-shadow: inset 0 1px 0 rgba(255, 255, 255, 1), inset 1px 0 0 rgba(255, 255, 255, 0.7), 0 1px 2px rgba(16, 24, 40, 0.06), 0 14px 34px -12px rgba(16, 24, 40, 0.22);
+    --glass-float: linear-gradient(150deg, rgba(255, 255, 255, 0.82), rgba(255, 255, 255, 0.62) 45%, rgba(255, 255, 255, 0.72));
+    --glass-float-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95), 0 18px 50px -10px rgba(16, 24, 40, 0.28);
+    --table-head: rgba(255, 255, 255, 0.35);
+    --row-alt: rgba(16, 24, 40, 0.022);
 }
 
 /* Cards and table panels. */
-:root[data-cards="glass"] :is(.stat-card, .summary-item, .skeleton-card, .home-kpi, .home-card, .fleet-kpi, .fleet-card, .sr-kpi, .sr-card, .rev-card, .rev-tile, .rev-summary, .rev-trend, .rev-finding, .rev-alert, .rev-income-chart-wrap, .fin-card, .fin-kpi, .fin-ast-card, .fin-exp-card, .net-card, .net-hero, .olt-card, .olt-los-card, .olt-facts, .olt-graph, .nh-tile, .nh-graph, .nh-device, .nh-settings, .nh-guide, .status-hero, .status-problem, .status-alert, .act-card, .act-panel, .template-card, .perm-section, .customers-import-card, .inbox-block, .ignored-block, .table-scroll) {
+:root[data-cards="glass"] :is(.stat-card, .summary-item, .skeleton-card, .home-kpi, .home-card, .fleet-kpi, .fleet-card, .sr-kpi, .sr-card, .rev-card, .rev-tile, .rev-summary, .rev-trend, .rev-finding, .rev-alert, .rev-income-chart-wrap, .fin-card, .fin-kpi, .fin-ast-card, .fin-exp-card, .net-card, .net-hero, .olt-card, .olt-los-card, .olt-facts, .olt-graph, .nh-tile, .nh-graph, .nh-device, .nh-settings, .nh-guide, .status-hero, .status-problem, .status-alert, .act-card, .act-panel, .template-card, .perm-section, .customers-import-card, .inbox-block, .ignored-block) {
     background: var(--glass-fill);
     -webkit-backdrop-filter: var(--glass-filter);
     backdrop-filter: var(--glass-filter);
     border-color: var(--glass-edge);
     box-shadow: var(--glass-shadow);
 }
-/* A table already in a glass panel is clear; one on its own gets the panel's glass. */
-:root[data-cards="glass"] table { background: var(--glass-fill); }
+/* Table panels: their own, stronger glass. A table already in a panel is
+   clear; one on its own gets the panel's glass. */
+:root[data-cards="glass"] .table-scroll {
+    background: var(--glass-table);
+    -webkit-backdrop-filter: var(--glass-filter);
+    backdrop-filter: var(--glass-filter);
+    border-color: var(--glass-table-edge);
+    box-shadow: var(--glass-table-shadow);
+}
+:root[data-cards="glass"] table { background: var(--glass-table); }
 :root[data-cards="glass"] .table-scroll > table { background: transparent; }
 
-/* The top bar and the sidebar. */
-:root[data-cards="glass"] :is(.global-topbar, .sidebar) {
+/* The top bar and the sidebar. The top bar's glass is on a layer behind
+   its contents, not on the bar itself: a blurring element stops anything
+   inside it from blurring past its own edges, and the notifications and
+   account menus hang below the bar, so with the blur on the bar they
+   showed the page through them sharp. */
+:root[data-cards="glass"] .sidebar {
     background: var(--glass-chrome);
     -webkit-backdrop-filter: var(--glass-filter);
     backdrop-filter: var(--glass-filter);
 }
-:root[data-cards="glass"] .global-topbar { box-shadow: inset 0 -1px 0 rgba(255, 255, 255, 0.04); }
+:root[data-cards="glass"] .global-topbar {
+    background: transparent;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    box-shadow: inset 0 -1px 0 rgba(255, 255, 255, 0.04);
+}
+:root[data-cards="glass"] .global-topbar::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background: var(--glass-chrome);
+    -webkit-backdrop-filter: var(--glass-filter);
+    backdrop-filter: var(--glass-filter);
+}
+
+/* Modals and dropdowns (5 Dec 2026). The page behind a modal is dimmed
+   less and not blurred by the backdrop: a blurring parent would stop the
+   modal's own glass from reaching the page, so the modal does the blur.
+   A browser's own <select> list can't be styled, so those stay as the
+   system draws them. */
+:root[data-cards="glass"] .modal-overlay {
+    background: color-mix(in srgb, var(--scrim) 70%, transparent);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+}
+:root[data-cards="glass"] :is(.modal-box, .cmdk-box, .chat-panel, .charge-menu, .move-reason-menu, .move-by-suggestions,
+    .item-search-suggestions, .mp-pop) {
+    background: var(--glass-float);
+    -webkit-backdrop-filter: var(--glass-float-filter);
+    backdrop-filter: var(--glass-float-filter);
+    border-color: var(--glass-edge);
+    box-shadow: var(--glass-float-shadow);
+}
+/* The account menu and notifications keep their green corner glow. */
+:root[data-cards="glass"] :is(.topbar-avatar-menu, .notifications-panel) {
+    background: radial-gradient(120% 100% at 100% 0%, color-mix(in srgb, var(--accent) 16%, transparent), transparent 55%), var(--glass-float);
+    -webkit-backdrop-filter: var(--glass-float-filter);
+    backdrop-filter: var(--glass-float-filter);
+    border-color: var(--glass-edge);
+    box-shadow: var(--glass-float-shadow);
+}
 
 /* Phones: a table's pinned header and first column have cells sliding
    under them, and browsers don't blur behind table cells, so those stay
