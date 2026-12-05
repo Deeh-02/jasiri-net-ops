@@ -1,5 +1,5 @@
 import { authHeaders, showMessage, getCurrentUser, updateCurrentUser, replaceAuthToken, showView, registerRoute } from "./common.js";
-import { currentTheme, setTheme, motionOn, setMotion } from "./theme.js";
+import { currentTheme, setTheme, motionOn, setMotion, glassOn, setGlass } from "./theme.js";
 
 function fillProfileForm(currentUser) {
     const parts = (currentUser.name || "").trim().split(/\s+/);
@@ -58,13 +58,14 @@ export function initSettings() {
         });
     });
 
-    // Appearance: theme and animations, both per browser (theme.js). The
+    // Appearance: theme, animations and cards, all per browser (theme.js). The
     // buttons follow the real state, so the top bar's theme button and these
     // never disagree.
     const themeBox = document.getElementById("appearance-theme");
     const motionBox = document.getElementById("appearance-motion");
+    const cardsBox = document.getElementById("appearance-cards");
     const press = (box, choice) => box.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.choice === choice)));
-    const showAppearance = () => { press(themeBox, currentTheme()); press(motionBox, motionOn() ? "on" : "off"); };
+    const showAppearance = () => { press(themeBox, currentTheme()); press(motionBox, motionOn() ? "on" : "off"); press(cardsBox, glassOn() ? "glass" : "solid"); };
     themeBox.addEventListener("click", e => {
         const btn = e.target.closest("button[data-choice]");
         if (btn) setTheme(btn.dataset.choice, btn);
@@ -72,6 +73,10 @@ export function initSettings() {
     motionBox.addEventListener("click", e => {
         const btn = e.target.closest("button[data-choice]");
         if (btn) setMotion(btn.dataset.choice === "on");
+    });
+    cardsBox.addEventListener("click", e => {
+        const btn = e.target.closest("button[data-choice]");
+        if (btn) setGlass(btn.dataset.choice === "glass");
     });
     document.addEventListener("appearancechange", showAppearance);
     showAppearance();

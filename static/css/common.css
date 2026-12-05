@@ -2858,3 +2858,48 @@ button[aria-busy="true"]::after {
 .manage-places-title span { color: var(--accent); }
 .modal-actions .site-form-delete { margin-right: auto; color: var(--danger); }
 #site-form-kind { margin-bottom: 8px; }
+
+
+/* ---- Glass cards (Settings > Appearance > Cards: Glass; 5 Dec 2026) ----
+   Frosted, see-through cards in the style of Apple's glass: what's behind
+   shows through blurred and a little brighter, with a lit top edge and a
+   soft shadow under it. Glass over plain black just looks grey, so the page
+   gets soft colour behind it (the accent green, a blue and a faint purple),
+   fixed to the screen so the tint under each card shifts as you scroll.
+   Only cards: menus, modals, inputs and table headers stay solid, since
+   text scrolling under them would show through. */
+:root[data-cards="glass"] body {
+    background-image:
+        radial-gradient(520px 380px at 18% 22%, color-mix(in srgb, var(--accent) 30%, transparent), transparent 70%),
+        radial-gradient(620px 420px at 82% 12%, rgba(56, 132, 255, 0.22), transparent 70%),
+        radial-gradient(560px 420px at 62% 78%, rgba(168, 85, 247, 0.16), transparent 70%),
+        radial-gradient(var(--dot) 1px, transparent 1px);
+    background-size: auto, auto, auto, 24px 24px;
+    background-attachment: fixed, fixed, fixed, scroll;
+}
+:root[data-cards="glass"] :is(.stat-card, .summary-item, .skeleton-card, .home-kpi, .home-card, .fleet-kpi, .fleet-card, .sr-kpi, .sr-card, .rev-card, .rev-tile, .rev-summary, .rev-trend, .rev-finding, .rev-alert, .rev-income-chart-wrap, .fin-card, .fin-kpi, .fin-ast-card, .fin-exp-card, .net-card, .net-hero, .olt-card, .olt-los-card, .olt-facts, .olt-graph, .nh-tile, .nh-graph, .nh-device, .nh-settings, .nh-guide, .status-hero, .status-problem, .status-alert, .act-card, .act-panel, .template-card, .perm-section, .customers-import-card, .inbox-block, .ignored-block) {
+    background: linear-gradient(150deg, rgba(255, 255, 255, 0.10), rgba(255, 255, 255, 0.03) 45%, rgba(255, 255, 255, 0.05));
+    -webkit-backdrop-filter: blur(22px) saturate(170%);
+    backdrop-filter: blur(22px) saturate(170%);
+    border-color: rgba(255, 255, 255, 0.10);
+    box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.16),
+        inset 0 -1px 0 rgba(255, 255, 255, 0.03),
+        0 10px 34px rgba(0, 0, 0, 0.38);
+}
+/* Light: milky white glass over pale colour. */
+:root[data-theme="light"][data-cards="glass"] body {
+    background-image:
+        radial-gradient(520px 380px at 18% 22%, color-mix(in srgb, var(--accent) 22%, transparent), transparent 70%),
+        radial-gradient(620px 420px at 82% 12%, rgba(56, 132, 255, 0.16), transparent 70%),
+        radial-gradient(560px 420px at 62% 78%, rgba(168, 85, 247, 0.12), transparent 70%),
+        radial-gradient(var(--dot) 1px, transparent 1px);
+}
+:root[data-theme="light"][data-cards="glass"] :is(.stat-card, .summary-item, .skeleton-card, .home-kpi, .home-card, .fleet-kpi, .fleet-card, .sr-kpi, .sr-card, .rev-card, .rev-tile, .rev-summary, .rev-trend, .rev-finding, .rev-alert, .rev-income-chart-wrap, .fin-card, .fin-kpi, .fin-ast-card, .fin-exp-card, .net-card, .net-hero, .olt-card, .olt-los-card, .olt-facts, .olt-graph, .nh-tile, .nh-graph, .nh-device, .nh-settings, .nh-guide, .status-hero, .status-problem, .status-alert, .act-card, .act-panel, .template-card, .perm-section, .customers-import-card, .inbox-block, .ignored-block) {
+    background: linear-gradient(150deg, rgba(255, 255, 255, 0.78), rgba(255, 255, 255, 0.52) 45%, rgba(255, 255, 255, 0.62));
+    border-color: rgba(255, 255, 255, 0.85);
+    box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.9),
+        0 1px 2px rgba(16, 24, 40, 0.05),
+        0 10px 30px -10px rgba(16, 24, 40, 0.16);
+}

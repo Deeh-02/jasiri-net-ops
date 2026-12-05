@@ -113,7 +113,7 @@
         </div>
 
         <div class="settings-panel settings-appearance" id="settings-tab-appearance" hidden>
-            <p class="settings-panel-intro">How the app looks on this device. These two choices are saved in this browser, so your phone and your computer can differ.</p>
+            <p class="settings-panel-intro">How the app looks on this device. These choices are saved in this browser, so your phone and your computer can differ.</p>
             <div class="appearance-row">
                 <div class="appearance-text">
                     <div class="appearance-name" id="appearance-theme-label">Theme</div>
@@ -127,11 +127,21 @@
             <div class="appearance-row">
                 <div class="appearance-text">
                     <div class="appearance-name" id="appearance-motion-label">Animations</div>
-                    <div class="form-hint">Pages easing in, highlights that slide, numbers that count up. Turn off if the movement bothers you or this device feels slow.</div>
+                    <div class="form-hint">Pages easing in, highlights that slide, numbers that roll into place. Turn off if the movement bothers you or this device feels slow.</div>
                 </div>
                 <div class="fleet-range" role="group" aria-labelledby="appearance-motion-label" id="appearance-motion">
                     <button type="button" data-choice="on" aria-pressed="false">On</button>
                     <button type="button" data-choice="off" aria-pressed="false">Off</button>
+                </div>
+            </div>
+            <div class="appearance-row">
+                <div class="appearance-text">
+                    <div class="appearance-name" id="appearance-cards-label">Cards</div>
+                    <div class="form-hint">Glass: see-through frosted cards with soft colour behind them. Can make scrolling heavier on an older phone.</div>
+                </div>
+                <div class="fleet-range" role="group" aria-labelledby="appearance-cards-label" id="appearance-cards">
+                    <button type="button" data-choice="solid" aria-pressed="false">Solid</button>
+                    <button type="button" data-choice="glass" aria-pressed="false">Glass</button>
                 </div>
             </div>
         </div>

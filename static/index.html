@@ -14,7 +14,8 @@
                 document.querySelector('meta[name="theme-color"]').content = "#f2f3f5";
             }
             if (localStorage.getItem("motion") === "off") document.documentElement.dataset.motion = "off";
-        } catch (e) { /* private mode: stay dark, animations on */ }
+            if (localStorage.getItem("cards") === "glass") document.documentElement.dataset.cards = "glass";
+        } catch (e) { /* private mode: stay dark, animations on, solid cards */ }
     </script>
     <link rel="manifest" href="/manifest.webmanifest">
     <link rel="icon" type="image/png" href="/static/icons/favicon.png">

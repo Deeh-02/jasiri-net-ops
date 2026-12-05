@@ -7,6 +7,8 @@
 // Animations: ON unless the person turns them off (data-motion="off" on
 // <html>; common.css and motion.js read it). The device's own "reduce motion"
 // setting is deliberately not followed: owner's call, see common.css.
+// Cards: solid unless the person picks glass (data-cards="glass" on <html>,
+// localStorage "cards"; the look is in common.css, added 5 Dec 2026).
 //
 // Switching theme pours the new one across the screen from the button: a blob
 // with a soft, wobbling edge that grows until it covers the page (the
@@ -18,6 +20,7 @@ const SWEEP_MS = 1100;
 
 export const currentTheme = () => (document.documentElement.dataset.theme === "light" ? "light" : "dark");
 export const motionOn = () => document.documentElement.dataset.motion !== "off";
+export const glassOn = () => document.documentElement.dataset.cards === "glass";
 
 const changed = () => document.dispatchEvent(new CustomEvent("appearancechange"));
 
@@ -38,6 +41,13 @@ export function setMotion(on) {
     if (on) delete document.documentElement.dataset.motion;
     else document.documentElement.dataset.motion = "off";
     try { localStorage.setItem("motion", on ? "on" : "off"); } catch (e) { /* private mode: lasts for this visit */ }
+    changed();
+}
+
+export function setGlass(on) {
+    if (on) document.documentElement.dataset.cards = "glass";
+    else delete document.documentElement.dataset.cards;
+    try { localStorage.setItem("cards", on ? "glass" : "solid"); } catch (e) { /* private mode: lasts for this visit */ }
     changed();
 }
 
