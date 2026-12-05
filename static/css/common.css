@@ -2871,8 +2871,9 @@ button[aria-busy="true"]::after {
    bar on a phone and the sidebar opens over the page there.
    History: blue and purple light behind the page came out (owner wanted the
    page's own colours); the cards were briefly the top bar's 80% glass,
-   then back to this (owner: "make them back to glass").
-   Menus, modals and inputs stay solid. */
+   then back to this (owner: "make them back to glass"). Modals, menus,
+   inputs and buttons followed. A browser's own <select> list and a
+   phone's pinned table cells stay solid (see below). */
 :root[data-cards="glass"] {
     --glass-fill: linear-gradient(150deg, rgba(255, 255, 255, 0.10), rgba(255, 255, 255, 0.03) 45%, rgba(255, 255, 255, 0.05));
     --glass-chrome: linear-gradient(180deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.03)), rgba(0, 0, 0, 0.45);
@@ -2889,6 +2890,13 @@ button[aria-busy="true"]::after {
     --glass-float: linear-gradient(150deg, rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.04) 45%, rgba(255, 255, 255, 0.07)), rgba(18, 19, 21, 0.62);
     --glass-float-filter: blur(28px) saturate(180%);
     --glass-float-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 18px 50px rgba(0, 0, 0, 0.5);
+    /* Inputs: a faint clear well, pressed in. Buttons: raised glass. */
+    --glass-input: rgba(255, 255, 255, 0.045);
+    --glass-input-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.35);
+    --glass-btn: linear-gradient(180deg, rgba(255, 255, 255, 0.13), rgba(255, 255, 255, 0.04));
+    --glass-btn-hover: linear-gradient(180deg, rgba(255, 255, 255, 0.18), rgba(255, 255, 255, 0.07));
+    --glass-btn-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 4px 14px -6px rgba(0, 0, 0, 0.7);
+    --glass-green: linear-gradient(180deg, color-mix(in srgb, var(--accent) 78%, transparent), color-mix(in srgb, var(--accent) 60%, transparent));
     /* Tables: rows tinted, not painted, so the glass shows through them. */
     --table-bg: transparent;
     --table-head: rgba(255, 255, 255, 0.04);
@@ -2905,6 +2913,12 @@ button[aria-busy="true"]::after {
     --glass-table-shadow: inset 0 1px 0 rgba(255, 255, 255, 1), inset 1px 0 0 rgba(255, 255, 255, 0.7), 0 1px 2px rgba(16, 24, 40, 0.06), 0 14px 34px -12px rgba(16, 24, 40, 0.22);
     --glass-float: linear-gradient(150deg, rgba(255, 255, 255, 0.82), rgba(255, 255, 255, 0.62) 45%, rgba(255, 255, 255, 0.72));
     --glass-float-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95), 0 18px 50px -10px rgba(16, 24, 40, 0.28);
+    --glass-input: rgba(255, 255, 255, 0.55);
+    --glass-input-shadow: inset 0 1px 2px rgba(16, 24, 40, 0.07);
+    --glass-btn: linear-gradient(180deg, rgba(255, 255, 255, 0.88), rgba(255, 255, 255, 0.5));
+    --glass-btn-hover: linear-gradient(180deg, rgba(255, 255, 255, 0.98), rgba(255, 255, 255, 0.62));
+    --glass-btn-shadow: inset 0 1px 0 rgba(255, 255, 255, 1), 0 1px 2px rgba(16, 24, 40, 0.06), 0 6px 14px -8px rgba(16, 24, 40, 0.22);
+    --glass-green: linear-gradient(180deg, color-mix(in srgb, var(--accent) 84%, transparent), color-mix(in srgb, var(--accent) 70%, transparent));
     --table-head: rgba(255, 255, 255, 0.35);
     --row-alt: rgba(16, 24, 40, 0.022);
 }
@@ -2980,6 +2994,66 @@ button[aria-busy="true"]::after {
     backdrop-filter: var(--glass-float-filter);
     border-color: var(--glass-edge);
     box-shadow: var(--glass-float-shadow);
+}
+
+/* Inputs (5 Dec 2026). Colour only, not the background shorthand: a
+   dropdown field's arrow is a background image and would be wiped. */
+:root[data-cards="glass"] :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"], [type="submit"], [type="button"]),
+    select, textarea, .control, .password-field, .topbar-search) {
+    background-color: var(--glass-input);
+    -webkit-backdrop-filter: blur(14px) saturate(150%);
+    backdrop-filter: blur(14px) saturate(150%);
+    border-color: var(--glass-edge);
+    box-shadow: var(--glass-input-shadow);
+}
+:root[data-cards="glass"] :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"], [type="submit"], [type="button"]),
+    select, textarea, .control):focus,
+:root[data-cards="glass"] .password-field:focus-within {
+    border-color: var(--accent);
+    box-shadow: var(--glass-input-shadow), 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent);
+}
+/* A field inside a password box is the box's; the box is the glass. */
+:root[data-cards="glass"] .password-field input,
+:root[data-cards="glass"] .password-field input:focus {
+    background-color: transparent;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    box-shadow: none;
+}
+/* The list a <select> opens is drawn by the browser from these colours:
+   keep it solid. */
+:root[data-cards="glass"] select option { background-color: var(--surface); color: var(--text); }
+
+/* Buttons. Grey ones and the top bar's icons are raised glass; green ones
+   are green glass; red ones keep their red tint and gain the glass. */
+:root[data-cards="glass"] :is(.btn-secondary, .topbar-icon-btn, .modal-actions button:not(.btn-primary, .btn-danger, .site-form-delete), .fleet-range, .sr-range, .rev-presets button) {
+    background: var(--glass-btn);
+    -webkit-backdrop-filter: blur(14px) saturate(160%);
+    backdrop-filter: blur(14px) saturate(160%);
+    border-color: var(--glass-edge);
+    box-shadow: var(--glass-btn-shadow);
+}
+:root[data-cards="glass"] :is(.btn-secondary, .topbar-icon-btn, .modal-actions button:not(.btn-primary, .btn-danger, .site-form-delete), .rev-presets button):hover:not(:disabled) {
+    background: var(--glass-btn-hover);
+    border-color: var(--text-dim);
+}
+/* The selected revenue preset keeps its green outline. */
+:root[data-cards="glass"] .rev-presets button.is-active { border-color: var(--accent); }
+:root[data-cards="glass"] :is(.btn-primary, .btn-add-site, .act-btn-primary),
+:root[data-cards="glass"] :is(.btn-primary, .btn-add-site, .act-btn-primary):hover:not(:disabled) {
+    background: var(--glass-green);
+    -webkit-backdrop-filter: blur(14px) saturate(160%);
+    backdrop-filter: blur(14px) saturate(160%);
+    border-color: color-mix(in srgb, var(--accent) 60%, rgba(255, 255, 255, 0.4));
+    --rim: transparent;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4), inset 0 -1px 0 rgba(0, 0, 0, 0.12),
+                0 6px 18px -6px color-mix(in srgb, var(--accent) 55%, transparent);
+}
+:root[data-cards="glass"] :is(.btn-primary, .btn-add-site, .act-btn-primary):hover:not(:disabled) { filter: brightness(1.08); }
+:root[data-cards="glass"] .btn-danger {
+    -webkit-backdrop-filter: blur(14px) saturate(160%);
+    backdrop-filter: blur(14px) saturate(160%);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 4px 14px -6px color-mix(in srgb, var(--danger) 35%, transparent);
 }
 
 /* Phones: a table's pinned header and first column have cells sliding
