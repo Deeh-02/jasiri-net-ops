@@ -3127,6 +3127,70 @@ button[aria-busy="true"]::after {
     box-shadow: var(--glass-float-shadow);
 }
 
+/* Status pills and count badges: their own colour stays (it carries the
+   meaning), rounded, with a faint ring of that colour and a light top
+   edge. No blur: they sit in table rows by the hundred. */
+:root[data-cards="glass"] { --pill-sheen: rgba(255, 255, 255, 0.10); }
+:root[data-theme="light"][data-cards="glass"] { --pill-sheen: rgba(255, 255, 255, 0.65); }
+:root[data-cards="glass"] :is(.status-pill, .sms-status-pill, .nav-badge) {
+    border-radius: 999px;
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 24%, transparent), inset 0 1px 0 var(--pill-sheen);
+}
+:root[data-cards="glass"] .net-link-badge {
+    border-radius: 999px;
+    background: color-mix(in srgb, currentColor 10%, transparent);
+    box-shadow: inset 0 1px 0 var(--pill-sheen);
+}
+
+/* On/off switches: a clear glass track that fills with green glass when
+   on, and a white knob either way. */
+:root[data-cards="glass"] :is(.site-toggle-track, .perm-toggle-track) {
+    background: var(--glass-input);
+    -webkit-backdrop-filter: blur(14px) saturate(150%);
+    backdrop-filter: blur(14px) saturate(150%);
+    border-color: var(--glass-input-edge, var(--glass-edge));
+    box-shadow: var(--glass-input-shadow);
+}
+:root[data-cards="glass"] :is(.site-toggle input:checked + .site-toggle-track, .perm-toggle input:checked + .perm-toggle-track) {
+    background: var(--glass-green);
+    border-color: color-mix(in srgb, var(--accent) 60%, rgba(255, 255, 255, 0.4));
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 0 10px -2px color-mix(in srgb, var(--accent) 45%, transparent);
+}
+:root[data-cards="glass"] .site-toggle-track::after,
+:root[data-cards="glass"] .site-toggle input:checked + .site-toggle-track::after,
+:root[data-cards="glass"] .perm-toggle-thumb,
+:root[data-cards="glass"] .perm-toggle input:checked ~ .perm-toggle-thumb {
+    background: linear-gradient(180deg, #ffffff, #e4e7ea);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35), inset 0 0 0 0.5px rgba(0, 0, 0, 0.08);
+}
+
+/* Filter strips above tables (a toolbar with fields in it) are a glass
+   panel; a toolbar that only holds a hint or a heading stays bare. */
+:root[data-cards="glass"] .toolbar:has(.toolbar-field) {
+    padding: 10px 12px;
+    background: var(--glass-fill);
+    -webkit-backdrop-filter: var(--glass-filter);
+    backdrop-filter: var(--glass-filter);
+    border: 1px solid var(--glass-edge);
+    border-radius: var(--radius);
+    box-shadow: var(--glass-shadow);
+}
+
+/* Activity's choice chips are glass buttons; the chosen one is tinted green. */
+:root[data-cards="glass"] .act-chip {
+    background: var(--glass-btn);
+    -webkit-backdrop-filter: blur(14px) saturate(160%);
+    backdrop-filter: blur(14px) saturate(160%);
+    border-color: var(--glass-edge);
+    box-shadow: var(--glass-btn-shadow);
+}
+:root[data-cards="glass"] .act-chip:hover { background: var(--glass-btn-hover); border-color: var(--text-dim); }
+:root[data-cards="glass"] .act-chip.selected {
+    background: linear-gradient(color-mix(in srgb, var(--accent) 16%, transparent), color-mix(in srgb, var(--accent) 16%, transparent)), var(--glass-btn);
+    border-color: var(--accent);
+}
+:root[data-cards="glass"] .act-chip.add { border-color: color-mix(in srgb, var(--accent) 55%, transparent); }
+
 /* Phones: a table's pinned header and first column have cells sliding
    under them, and browsers don't blur behind table cells, so those stay
    solid, in a shade close to the glass rows around them. */
