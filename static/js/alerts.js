@@ -2,6 +2,8 @@ import {
     authHeaders, showMessage, showView, navigate, registerRoute, refreshBadges, timeAgo, formatDate, getCurrentUser,
     registerNotificationsChangedHandler, confirmDialog
 } from "./common.js";
+import { renderTemplate, smsParts } from "./sms-text.js";
+import { loadSubscriberMessages, initSubscriberMessages } from "./subscriber-messages.js";
 
 function esc(s) {
     return String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -33,24 +35,6 @@ async function loadNotificationsPage() {
 }
 
 // ---- Alerts > SMS Templates ----
-
-// Mirrors db/alert_templates.render() exactly, so the preview line is what
-// actually gets sent (with example values in place of real ones).
-function renderTemplate(body, values) {
-    let text = body.replace(/\{\{\s*([A-Za-z_]+)\s*\}\}/g, (_, name) => values[name.toUpperCase()] ?? "");
-    text = text.replace(/[ \t]+/g, " ").replace(/ +([.,;:!?)])/g, "$1").replace(/ *\n */g, "\n");
-    return text.trim();
-}
-
-// HostPinnacle bills per SMS part. Plain text fits 160 characters in one
-// SMS (153 per part once it splits); anything with ⚠, ✅, an em dash etc.
-// has to go as unicode, which fits only 70 (67 per part).
-function smsParts(text) {
-    const unicode = /[^\x00-\x7F]/.test(text);
-    const [single, multi] = unicode ? [70, 67] : [160, 153];
-    const len = text.length;
-    return { len, unicode, parts: len <= single ? 1 : Math.ceil(len / multi) };
-}
 
 // Sentences that get slotted into another message rather than sent alone.
 const FRAGMENT_OF = { battery_recommended: "still_down", battery_none: "still_down" };
@@ -223,6 +207,19 @@ async function loadTemplatesPage() {
     templates.forEach(t => updateCard(t.kind));
 }
 
+function showTemplatesTab(name, { updateUrl = false } = {}) {
+    document.querySelectorAll("#templates-tabs [data-templates-tab]")
+        .forEach(b => b.setAttribute("aria-selected", String(b.dataset.templatesTab === name)));
+    document.getElementById("templates-panel-sites").hidden = name !== "sites";
+    document.getElementById("templates-panel-subscribers").hidden = name !== "subscribers";
+    if (updateUrl) {
+        const hash = name === "sites" ? "#/alert-templates" : "#/alert-templates/subscribers";
+        if (location.hash !== hash) history.replaceState(null, "", hash);
+    }
+    if (name === "subscribers") loadSubscriberMessages();
+    else loadTemplatesPage();
+}
+
 export function initAlerts() {
     document.getElementById("notif-page-settings-btn").addEventListener("click", () => navigate("settings/notifications"));
 
@@ -265,8 +262,16 @@ export function initAlerts() {
     document.getElementById("alert-window-enabled").addEventListener("change", syncWindowInputs);
     document.getElementById("alert-window-save").addEventListener("click", saveAlertWindow);
 
-    registerRoute("alert-templates", () => {
+    // Two tabs: Site alerts (to the team) and Hotspot subscribers (to
+    // customers). #/alert-templates/subscribers opens the second.
+    document.getElementById("templates-tabs").addEventListener("click", (e) => {
+        const b = e.target.closest("[data-templates-tab]");
+        if (b) showTemplatesTab(b.dataset.templatesTab, { updateUrl: true });
+    });
+    initSubscriberMessages();
+
+    registerRoute("alert-templates", (params) => {
         showView("view-alert-templates");
-        loadTemplatesPage();
+        showTemplatesTab(params[0] === "subscribers" ? "subscribers" : "sites");
     });
 }

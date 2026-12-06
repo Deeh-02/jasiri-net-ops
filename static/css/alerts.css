@@ -227,3 +227,57 @@
 }
 
 .window-times input[type="time"]:disabled { opacity: 0.5; }
+
+/* ---- SMS Templates > Hotspot subscribers ---- */
+.sub-switch {
+    margin-left: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-family: 'Inter', sans-serif;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-dim);
+    cursor: pointer;
+}
+.sub-card.is-on .sub-switch-text { color: var(--accent); }
+.sub-card.is-on { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
+
+.sub-option {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 10px;
+    font-family: 'Inter', sans-serif;
+    font-size: 14px;
+    color: var(--text);
+}
+.sub-option-label { color: var(--text-dim); font-size: 13px; }
+.sub-number { width: 5.5em; text-align: center; }
+.sub-hint {
+    margin: 6px 0 0;
+    font-family: 'Inter', sans-serif;
+    font-size: 12px;
+    line-height: 1.45;
+    color: var(--text-dim);
+}
+.sub-hint:empty { display: none; }
+
+.sub-packages {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: 6px 12px 10px;
+    margin: 14px 0 12px;
+}
+.sub-packages legend {
+    font-family: 'Inter', sans-serif;
+    font-size: 11.5px;
+    color: var(--text-dim);
+    padding: 0 4px;
+}
+.sub-package-list { display: flex; flex-wrap: wrap; gap: 6px 18px; }
+.sub-package { font-size: 13.5px; }
+.sub-package .muted { font-size: 12px; }
+
+.sub-test { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.sub-test-phone { flex: 1 1 220px; min-width: 0; }

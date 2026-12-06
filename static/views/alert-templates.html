@@ -3,6 +3,13 @@
             <h1 class="page-title">SMS Templates</h1>
         </div>
 
+        <!-- Site alerts go to the team; Hotspot subscribers to customers. -->
+        <div class="templates-tabs tabs" role="tablist" id="templates-tabs">
+            <button type="button" class="templates-tab tab" role="tab" aria-selected="true" data-templates-tab="sites">Site alerts</button>
+            <button type="button" class="templates-tab tab" role="tab" aria-selected="false" data-templates-tab="subscribers">Hotspot subscribers</button>
+        </div>
+
+        <div id="templates-panel-sites">
         <div class="template-intro">
             <p>These are the messages sent when a site goes down, stays down, comes back, or keeps dropping. The same text goes out by SMS, WhatsApp and in the app.</p>
             <p>Click a label under a box to insert it — for example <code>{{SITE_NAME}}</code> becomes the site's name when the message is sent. The line under each box shows how it will read with example values.</p>
@@ -29,4 +36,33 @@
         </div>
 
         <div id="alert-templates-list"></div>
+        </div><!-- /templates-panel-sites -->
+
+        <!-- Automatic SMS to hotspot customers (db/subscriber_messages.py). -->
+        <div id="templates-panel-subscribers" hidden>
+            <div class="template-intro">
+                <p>Automatic SMS to hotspot customers. The number is the one at the front of their hotspot login (2547&hellip;), so nothing extra is collected. Each message goes at most once per purchase, and each starts switched off.</p>
+                <p>Keep the wording plain: one emoji or a special character like &mdash; halves what fits in one SMS.</p>
+            </div>
+
+            <div class="template-card" id="sub-quiet-card">
+                <div class="template-card-head"><h3>Overnight hours</h3></div>
+                <p class="template-desc">Time running out and Pass ended don't go out in these hours (Nairobi time). One that falls inside them is skipped, not sent in the morning. Pass activated always goes, since they have just paid.</p>
+                <label class="window-toggle">
+                    <input type="checkbox" id="sub-quiet-enabled">
+                    <span>Hold reminders overnight</span>
+                </label>
+                <div class="window-times">
+                    <label>From <input type="time" id="sub-quiet-start" value="21:00"></label>
+                    <label>Until <input type="time" id="sub-quiet-end" value="07:00"></label>
+                </div>
+                <div class="template-meta" id="sub-quiet-meta"></div>
+                <div class="template-actions">
+                    <button type="button" class="template-save-btn" id="sub-quiet-save">Save</button>
+                </div>
+                <div class="form-msg" id="sub-quiet-msg"></div>
+            </div>
+
+            <div id="sub-messages-list"></div>
+        </div>
     </section>

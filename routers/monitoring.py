@@ -9,7 +9,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, 
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel
 from db import monitoring as db
-from db import alert_settings, alert_templates
+from db import alert_channels, alert_settings, alert_templates
 from db import monitoring_alerts
 from db import monitoring_reconciliation
 from db import monitoring_retention
@@ -17,6 +17,7 @@ from db import onu_links
 from db import ppp_logins
 from db import revenue_alerts, revenue_daily, revenue_report
 from db import sms_log
+from db import subscriber_messages
 from db.connection import now_eat
 from routers.auth import get_current_user
 from routers.permissions import user_has_permission
@@ -205,6 +206,10 @@ async def ingest(request: Request, background_tasks: BackgroundTasks):
     # Hotspot Logins' expiry dates: switches off logins whose date passed.
     # At most once a minute, only once the CCR2004 is set up; never raises.
     background_tasks.add_task(ppp_logins.expire_if_due)
+    # Hotspot subscriber messages (Alerts > SMS Templates > Hotspot
+    # subscribers): at most once a minute, one run at a time; never raises,
+    # and does nothing while every message is switched off.
+    background_tasks.add_task(subscriber_messages.run_if_due)
     return counts
 
 
@@ -293,6 +298,80 @@ def reset_alert_template(kind: str, current_user: dict = Depends(require_templat
     if kind not in alert_templates.TEMPLATES:
         raise HTTPException(status_code=404, detail="Unknown message type")
     alert_templates.reset(kind)
+    return {"ok": True}
+
+
+# ---- Hotspot subscriber messages (Alerts > SMS Templates > Hotspot subscribers) ----
+# The same gate as the site alert wording: the page they're edited on.
+
+class SubscriberMessageUpdate(BaseModel):
+    enabled: bool
+    body: str
+    options: dict = {}
+    packages: Optional[list[str]] = None     # None = every paid package
+
+
+class SubscriberGeneralUpdate(BaseModel):
+    quiet_enabled: bool
+    quiet_start: str  # "HH:MM", Nairobi time
+    quiet_end: str
+
+
+class SubscriberTest(BaseModel):
+    phone: str
+    body: str
+
+
+def _subscriber_kind(kind):
+    if kind not in subscriber_messages.KINDS:
+        raise HTTPException(status_code=404, detail="Unknown message type")
+
+
+@router.get("/monitoring/subscriber-messages")
+def get_subscriber_messages(current_user: dict = Depends(require_template_access)):
+    return subscriber_messages.list_for_editor()
+
+
+@router.put("/monitoring/subscriber-messages/general")
+def put_subscriber_general(body: SubscriberGeneralUpdate, current_user: dict = Depends(require_template_access)):
+    start, end = alert_settings.parse_time(body.quiet_start), alert_settings.parse_time(body.quiet_end)
+    if start is None or end is None:
+        raise HTTPException(status_code=400, detail="Enter the start and end as times, like 21:00")
+    if start == end:
+        raise HTTPException(status_code=400, detail="Start and end can't be the same time")
+    subscriber_messages.save_general(body.quiet_enabled, start, end, current_user["id"])
+    return {"ok": True}
+
+
+@router.put("/monitoring/subscriber-messages/{kind}")
+def put_subscriber_message(kind: str, body: SubscriberMessageUpdate, current_user: dict = Depends(require_template_access)):
+    _subscriber_kind(kind)
+    error = subscriber_messages.validate_body(kind, body.body)
+    if error:
+        raise HTTPException(status_code=400, detail=error)
+    options, error = subscriber_messages.clean_options(kind, body.options)
+    if error:
+        raise HTTPException(status_code=400, detail=error)
+    packages = None if body.packages is None else sorted({p.strip() for p in body.packages if p.strip()})
+    if packages is not None and not packages and body.enabled:
+        raise HTTPException(status_code=400, detail="Pick at least one package, or switch the message off")
+    text = body.body.strip()
+    subscriber_messages.save(kind, body.enabled, None if text == subscriber_messages.KINDS[kind]["default"] else text,
+                             options, packages, current_user["id"])
+    return {"ok": True}
+
+
+@router.post("/monitoring/subscriber-messages/{kind}/test")
+def test_subscriber_message(kind: str, body: SubscriberTest, current_user: dict = Depends(require_template_access)):
+    _subscriber_kind(kind)
+    error = subscriber_messages.validate_body(kind, body.body)
+    if error:
+        raise HTTPException(status_code=400, detail=error)
+    if not alert_channels._normalize_kenyan_phone(body.phone):
+        raise HTTPException(status_code=400, detail="Enter a Kenyan mobile number, like 0712 345 678")
+    ok, detail = subscriber_messages.send_test(kind, body.phone, body.body.strip(), current_user["id"])
+    if not ok:
+        raise HTTPException(status_code=502, detail=f"Not sent: {detail}")
     return {"ok": True}
 
 
@@ -690,3 +769,23 @@ def get_sms_log(start: Optional[str] = None, end: Optional[str] = None,
     since = datetime.combine(first, datetime.min.time()) - eat
     until = datetime.combine(last + timedelta(days=1), datetime.min.time()) - eat
     return sms_log.list_deliveries(since, until, channel, status)
+
+
+# Reports > SMS Status > Hotspot subscribers: what went to customers.
+@router.get("/monitoring/subscriber-messages/log")
+def get_subscriber_log(start: Optional[str] = None, end: Optional[str] = None,
+                       kind: Optional[str] = None, status: Optional[str] = None,
+                       current_user: dict = Depends(get_current_user)):
+    if not user_has_permission(current_user, "reports", "view"):
+        raise HTTPException(status_code=403, detail="You don't have permission to view reports")
+    if kind and kind not in subscriber_messages.KINDS:
+        raise HTTPException(status_code=400, detail="Unknown message type")
+    try:
+        first = date.fromisoformat(start) if start else now_eat().date() - timedelta(days=7)
+        last = date.fromisoformat(end) if end else now_eat().date()
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Dates must be YYYY-MM-DD")
+    eat = timedelta(hours=3)
+    since = datetime.combine(first, datetime.min.time()) - eat
+    until = datetime.combine(last + timedelta(days=1), datetime.min.time()) - eat
+    return subscriber_messages.list_log(since, until, kind, status)

@@ -16,3 +16,13 @@
     font-family: monospace;
     font-size: 12px;
 }
+
+/* Hotspot subscribers: the text that went out, cut to one line (the whole
+   text is in the tooltip). */
+.sms-sub-nowrap { white-space: nowrap; }
+.sms-sub-text {
+    max-width: 280px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}

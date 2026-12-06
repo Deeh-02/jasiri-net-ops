@@ -1,5 +1,6 @@
 import { authHeaders, showView, registerRoute, formatDate, stateRow, markRefreshing, can } from "./common.js";
 import { loadNetworkHealthAlerts } from "./sms-status-network.js";
+import { loadSubscriberLog, initSubscriberLog } from "./sms-status-subscribers.js";
 
 function esc(s) {
     return String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -71,22 +72,26 @@ async function loadSmsStatus() {
     `).join("");
 }
 
-// Two tabs: the customer messages, and (with Network Health > View) the
-// Network Health alerts. #/sms-status/network-health opens the second.
-let tab = "customers";
+// Three tabs: Site alerts, Hotspot subscribers and (with Network Health >
+// View) the Network Health alerts. #/sms-status/subscribers and
+// #/sms-status/network-health open the other two.
+const TABS = ["sites", "subscribers", "network-health"];
+let tab = "sites";
 
 function showSmsTab(name, { updateUrl = false } = {}) {
-    if (name === "network-health" && !can("network_health", "view")) name = "customers";
+    if (!TABS.includes(name) || (name === "network-health" && !can("network_health", "view"))) name = "sites";
     tab = name;
     document.querySelectorAll("#sms-status-tabs [data-sms-tab]")
         .forEach(b => b.setAttribute("aria-selected", String(b.dataset.smsTab === name)));
-    document.getElementById("sms-status-customers").hidden = name !== "customers";
+    document.getElementById("sms-status-sites").hidden = name !== "sites";
+    document.getElementById("sms-status-subscribers").hidden = name !== "subscribers";
     document.getElementById("sms-status-nh").hidden = name !== "network-health";
     if (updateUrl) {
-        const hash = name === "customers" ? "#/sms-status" : "#/sms-status/network-health";
+        const hash = name === "sites" ? "#/sms-status" : `#/sms-status/${name}`;
         if (location.hash !== hash) history.replaceState(null, "", hash);
     }
     if (name === "network-health") loadNetworkHealthAlerts();
+    else if (name === "subscribers") loadSubscriberLog();
     else loadSmsStatus();
 }
 
@@ -110,10 +115,11 @@ export function initSmsStatus() {
         if (b) showSmsTab(b.dataset.smsTab, { updateUrl: true });
     });
     document.getElementById("sms-nh-days").addEventListener("change", loadNetworkHealthAlerts);
+    initSubscriberLog();
 
     registerRoute("sms-status", (params) => {
         showView("view-sms-status");
         document.getElementById("sms-tab-network-health").hidden = !can("network_health", "view");
-        showSmsTab(params[0] === "network-health" ? "network-health" : "customers");
+        showSmsTab(params[0] || "sites");
     });
 }

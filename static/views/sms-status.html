@@ -3,14 +3,16 @@
             <h1 class="page-title">SMS Status</h1>
         </div>
 
-        <!-- Customer messages (the SMS log) and the Network Health alert texts.
-             The second tab shows only to those with Network Health > View. -->
+        <!-- Site alerts (site and ONU alerts to the team), Hotspot subscribers
+             (the automatic SMS to customers) and the Network Health alert texts.
+             The last tab shows only to those with Network Health > View. -->
         <div class="sms-status-tabs tabs" role="tablist" id="sms-status-tabs">
-            <button type="button" class="sms-status-tab tab" role="tab" aria-selected="true" data-sms-tab="customers">Customer messages</button>
+            <button type="button" class="sms-status-tab tab" role="tab" aria-selected="true" data-sms-tab="sites">Site alerts</button>
+            <button type="button" class="sms-status-tab tab" role="tab" aria-selected="false" data-sms-tab="subscribers">Hotspot subscribers</button>
             <button type="button" class="sms-status-tab tab" role="tab" aria-selected="false" data-sms-tab="network-health" id="sms-tab-network-health" hidden>Network Health alerts</button>
         </div>
 
-        <div id="sms-status-customers">
+        <div id="sms-status-sites">
 
         <div class="toolbar sms-status-filters">
             <label class="toolbar-field"><span>From</span> <input type="date" class="control" id="sms-status-start"></label>
@@ -55,7 +57,56 @@
                 <tbody id="sms-status-rows" data-skeleton="9"></tbody>
             </table>
         </div>
-        </div><!-- /sms-status-customers -->
+        </div><!-- /sms-status-sites -->
+
+        <!-- The automatic SMS to hotspot customers (db/subscriber_messages.py),
+             set up under Alerts > SMS Templates > Hotspot subscribers. -->
+        <div id="sms-status-subscribers" hidden>
+            <div class="toolbar sms-status-filters">
+                <label class="toolbar-field"><span>From</span> <input type="date" class="control" id="sms-sub-start"></label>
+                <label class="toolbar-field"><span>To</span> <input type="date" class="control" id="sms-sub-end"></label>
+                <label class="toolbar-field"><span>Message</span>
+                    <select class="control" id="sms-sub-kind">
+                        <option value="">All</option>
+                        <option value="activated">Pass activated</option>
+                        <option value="ending">Time running out</option>
+                        <option value="ended">Pass ended</option>
+                    </select>
+                </label>
+                <label class="toolbar-field"><span>Status</span>
+                    <select class="control" id="sms-sub-status">
+                        <option value="">All</option>
+                        <option value="sent">Sent</option>
+                        <option value="failed">Failed</option>
+                        <option value="skipped_quiet_hours">Held overnight</option>
+                        <option value="skipped_no_phone">No phone number</option>
+                        <option value="sending">Not confirmed</option>
+                        <option value="test_sent">Test sent</option>
+                        <option value="test_failed">Test failed</option>
+                    </select>
+                </label>
+            </div>
+
+            <div class="summary-strip" id="sms-sub-summary" aria-label="Totals for this period"></div>
+
+            <div class="table-scroll table-compact">
+                <table class="table-dense">
+                    <thead>
+                        <tr>
+                            <th>Message</th>
+                            <th>Mobile No</th>
+                            <th>Package</th>
+                            <th>Site</th>
+                            <th>Text</th>
+                            <th>Status</th>
+                            <th>Provider response</th>
+                            <th aria-sort="descending">Sent</th>
+                        </tr>
+                    </thead>
+                    <tbody id="sms-sub-rows" data-skeleton="8"></tbody>
+                </table>
+            </div>
+        </div>
 
         <!-- Network Health's alert texts (/network/health/sms). Nothing here is a
              customer message: it is the network alarm going to the team. -->
