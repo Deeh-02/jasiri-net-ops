@@ -58,7 +58,7 @@ KINDS = {
         "label": "Pass activated",
         "description": "Sent within 5 minutes of a purchase: which pass they bought and when it ends. "
                        "It goes at any hour, since they have just paid.",
-        "default": "Jasiri Net: your {{PACKAGE}} is active until {{EXPIRES}}. Thank you for choosing us!",
+        "default": "Your {{PACKAGE}} is now active until {{EXPIRES}}. Need help? Call 0769 606 070.",
         "placeholders": {
             "PACKAGE": "The pass, e.g. Full day pass",
             "AMOUNT": "What it cost, e.g. KES 30",
