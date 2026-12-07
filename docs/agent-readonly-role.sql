@@ -12,8 +12,10 @@
 --
 -- What could go wrong:
 --   * Supabase auth.* / storage.* are untouched; only `public` is granted.
---   * If a table has Row Level Security on and no policy for this role, the
---     agent sees it as empty (step 4 lists such tables). It never sees more.
+--   * Many app tables have Row Level Security on (the migrations enable it so
+--     Supabase's public API can't read them). Without a policy the agent sees
+--     those tables as EMPTY and answers "0". Step 2b adds a read-only policy for
+--     this role only; anon/authenticated and the app itself are unaffected.
 --   * New tables are NOT readable until you re-run step 2. That is on purpose:
 --     a new table's columns get checked by the pattern before the agent sees them.
 --   * Every agent query also takes one of the app's DB_MAX_CONNECTIONS slots
@@ -56,17 +58,39 @@ BEGIN
 END
 $grant$;
 
+-- 2b. Let the role see the rows of tables with Row Level Security on.
+--     SELECT only, for jasiri_agent_ro only. Column limits from step 2 still
+--     apply. Safe to re-run; re-run after migrations that add RLS tables.
+DO $policy$
+DECLARE
+    r record;
+BEGIN
+    FOR r IN SELECT relname FROM pg_class
+             WHERE relnamespace = 'public'::regnamespace AND relkind = 'r' AND relrowsecurity
+               AND relname NOT IN ('nh_settings', 'ingest_quarantine')
+    LOOP
+        EXECUTE format('DROP POLICY IF EXISTS agent_ro_read ON public.%I', r.relname);
+        EXECUTE format('CREATE POLICY agent_ro_read ON public.%I FOR SELECT TO jasiri_agent_ro USING (true)', r.relname);
+    END LOOP;
+END
+$policy$;
+
 -- 3. Check what it can read. Nothing personal should be in this list.
 SELECT table_name, string_agg(column_name, ', ' ORDER BY column_name) AS readable_columns
 FROM information_schema.column_privileges
 WHERE grantee = 'jasiri_agent_ro' AND privilege_type = 'SELECT'
 GROUP BY table_name ORDER BY table_name;
 
--- 4. Tables with Row Level Security on (the agent will see these as empty).
-SELECT relname FROM pg_class
-WHERE relnamespace = 'public'::regnamespace AND relkind = 'r' AND relrowsecurity;
+-- 4. Tables with Row Level Security on and NO read policy for the agent
+--    (it would see these as empty). Should return no rows after step 2b.
+SELECT c.relname FROM pg_class c
+WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r' AND c.relrowsecurity
+  AND NOT EXISTS (SELECT 1 FROM pg_policies p
+                  WHERE p.schemaname = 'public' AND p.tablename = c.relname
+                    AND p.policyname = 'agent_ro_read');
 
 -- To undo everything:
+--   (drop the policies first: for each table, DROP POLICY agent_ro_read ON public.<table>;)
 --   REVOKE ALL ON ALL TABLES IN SCHEMA public FROM jasiri_agent_ro;
 --   REVOKE USAGE ON SCHEMA public FROM jasiri_agent_ro;
 --   DROP ROLE jasiri_agent_ro;
