@@ -20,7 +20,9 @@ Settings (environment, all optional):
   CHAT_SYSTEM_PROMPT          replaces prompts/assistant.md if set
   CHAT_MAX_MESSAGES           turns per request, default 20
   CHAT_MAX_CHARS              characters per turn, default 4000
-  CHAT_MAX_TOOL_ROUNDS        model -> tools -> model loops per question, default 4
+  CHAT_MAX_TOOL_ROUNDS        model -> tools -> model loops per question, default 6
+                              (was 4; agent mode's describe_data -> query_data -> fix the
+                              query needs a few more steps)
   CHAT_TIMEOUT_SECONDS        wait for each DeepSeek reply, default 30
   CHAT_RATE_LIMIT_PER_MINUTE  questions per person per minute, default 20
 """
@@ -205,7 +207,8 @@ def _hides_sales(text):
 
 
 # Plain names for what someone can ask about, in this order.
-AREAS = (("site status", {"get_site_status", "get_fleet_report", "get_site_history", "get_site_contact"}),
+AREAS = (("what's going on right now", {"get_situation"}),
+         ("site status", {"get_site_status", "get_fleet_report", "get_site_history", "get_site_contact"}),
          ("network status", {"get_network_status", "get_network_events"}),
          ("PPPoE clients", {"get_pppoe_clients"}),
          ("customer details", {"get_customer", "lookup_customer"}),
@@ -285,7 +288,7 @@ def run_conversation(messages, current_user, ask_model=deepseek.chat):
     today = today_text()
     checked, nudged, guide_nudged, called = [], False, False, set()
     has_guide = any(t["function"]["name"] == "get_how_to" for t in tools)
-    for _round in range(_setting("CHAT_MAX_TOOL_ROUNDS", 4) + 1):
+    for _round in range(_setting("CHAT_MAX_TOOL_ROUNDS", 6) + 1):
         reply = ask_model(messages, tools=tools or None, timeout_seconds=timeout)
         calls = reply.get("tool_calls") or []
         if not calls:
