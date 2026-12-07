@@ -129,6 +129,39 @@ def _optional_date(args, key):
         raise ToolArgumentError(f"{key} must be a date like 2026-11-03")
 
 
+def _date_range(args, max_days):
+    """start_date/end_date (Nairobi days, inclusive) -> (start, end), or None
+    when neither is given. end defaults to today and stops at today. Part of
+    "flexibility everywhere" (2026-12-08): every tool with a time window also
+    takes any date range."""
+    if "start_date" not in args and "end_date" not in args:
+        return None
+    today = now_eat().date()
+    start = _optional_date(args, "start_date")
+    if start is None:
+        raise ToolArgumentError("start_date is required with end_date")
+    end = min(_optional_date(args, "end_date") or today, today)
+    if start > end:
+        raise ToolArgumentError("start_date must be on or before end_date, and not in the future")
+    if (end - start).days + 1 > max_days:
+        raise ToolArgumentError(f"the range can be at most {max_days} days")
+    return start, end
+
+
+def _utc_span(start, end):
+    """Nairobi days start..end (inclusive) -> naive UTC [since, until)."""
+    since = datetime.combine(start, datetime.min.time()) - timedelta(hours=3)
+    return since, datetime.combine(end + timedelta(days=1), datetime.min.time()) - timedelta(hours=3)
+
+
+def _utc_moment(value):
+    """An ISO UTC string or naive UTC datetime -> naive UTC datetime."""
+    if value is None:
+        return None
+    moment = value if isinstance(value, datetime) else datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    return moment.astimezone(timezone.utc).replace(tzinfo=None) if moment.tzinfo else moment
+
+
 def _name_key(text):
     """'Red Soil' / 'Redsoil_Hotspot' -> 'redsoil' / 'redsoilhotspot': site names
     are written every which way, so they're compared without case, spaces or
@@ -375,9 +408,13 @@ STATUS_WORDS = {"red": "investigate", "amber": "needs attention", "green": "doin
 
 def get_site_performance(args):
     """Every site ranked by its usual daily revenue, with whether it's
-    slipping: the same figures as the Revenue Report's site table."""
-    _no_extra_keys(args, ())
+    slipping: the same figures as the Revenue Report's site table. With
+    start_date/end_date: every site ranked over that period instead (2026-12-08,
+    after it told the owner it couldn't rank a site for October)."""
+    _no_extra_keys(args, ("start_date", "end_date"))
     yesterday = now_eat().date() - timedelta(days=1)
+    if "start_date" in args or "end_date" in args:
+        return _site_ranking_for_period(args, yesterday)
     report = revenue_report.sites_report("day", yesterday)
     # Same 14 completed days the average covers (the report's own window).
     window = revenue_report.site_window_totals(yesterday - timedelta(days=13), yesterday)
@@ -416,6 +453,57 @@ def get_site_performance(args):
                         "(investigate / needs attention / doing well)"),
         "sites": result_sites,
     }
+
+
+def _site_ranking_for_period(args, yesterday):
+    """Every site ranked by its revenue over start_date..end_date (completed
+    days only), from the same per-site daily figures as the 14-day ranking."""
+    start = _optional_date(args, "start_date")
+    if start is None:
+        raise ToolArgumentError("start_date is required with end_date")
+    end = min(_optional_date(args, "end_date") or yesterday, yesterday)
+    if start > end:
+        raise ToolArgumentError("start_date must be on or before end_date, and before today")
+    if (end - start).days + 1 > MAX_HISTORY_DAYS:
+        raise ToolArgumentError(f"the range can be at most {MAX_HISTORY_DAYS} days")
+    records_start = _records_start()
+    if records_start and end < records_start:
+        return _no_records_before(records_start, start)
+    window = revenue_report.site_window_totals(start, end)
+    if window["first"] is None:
+        return _no_records_before(records_start or start, start)
+    days = (window["last"] - window["first"]).days + 1
+    totals = window["totals"]
+    network_total = sum(totals.values(), Decimal(0))
+    known = {r["site_id"]: r for r in revenue_report.sites_report("day", yesterday)["sites"]}
+    order = sorted(set(known) | set(totals),
+                   key=lambda sid: (-totals.get(sid, Decimal(0)), str(known.get(sid, {}).get("name", sid)).lower()))
+    sites = []
+    for rank, sid in enumerate(order, start=1):
+        total = totals.get(sid, Decimal(0))
+        sites.append({
+            "rank_by_total": rank,
+            "site": known.get(sid, {}).get("name", f"site {sid}"),
+            "active": known.get(sid, {}).get("active"),
+            "total": format_kes(total),
+            "average_per_day": format_kes((total / days).quantize(Decimal("0.01"))),
+            "share_of_network_total": (f"{(total / network_total * 100).quantize(Decimal('0.1'))}%"
+                                       if network_total else None),
+        })
+    result = {
+        "scope": "hotspot sales only, attributed to a site",
+        "period": {"from": window["first"].isoformat(), "to": window["last"].isoformat(), "days": days},
+        "network_total": format_kes(network_total),
+        "how_to_read": "ranked by total revenue over the period (same order as the average per day)",
+        "sites": sites,
+    }
+    if window["first"] > start:
+        result["note"] = (f"records start on {window['first'].strftime('%d %b %Y')}, so the period was counted "
+                          f"from then, not from {start.strftime('%d %b %Y')}")
+    if end < (_optional_date(args, "end_date") or end):
+        result.setdefault("note", "")
+        result["note"] = (result["note"] + "; " if result["note"] else "") + "today isn't complete, so it stops at yesterday"
+    return result
 
 
 def get_site_status(args):
@@ -672,13 +760,29 @@ NETWORK_ROUTER = "ccr2116"     # the one router the Network page watches
 
 def _window(args, default="this_week"):
     """A named period -> the day/week/month the monitoring reports take.
-    `day` (YYYY-MM-DD) overrides `period`."""
+    `day` (YYYY-MM-DD), `week` (any date in it) or `month` (YYYY-MM) override
+    `period`, so any calendar day, week or month can be asked for."""
     today = now_eat().date()
     day = _optional_date(args, "day")
     if day is not None:
         if day > today:
             raise ToolArgumentError("day can't be in the future")
         return {"day": day.isoformat()}, day.isoformat()
+    in_week = _optional_date(args, "week")
+    if in_week is not None:
+        monday = in_week - timedelta(days=in_week.weekday())
+        if monday > today:
+            raise ToolArgumentError("week can't be in the future")
+        return {"week": monday.isoformat()}, f"week of {monday.strftime('%d %b %Y')}"
+    month = args.get("month")
+    if month is not None:
+        try:
+            first = date.fromisoformat(f"{str(month)[:7]}-01")
+        except ValueError:
+            raise ToolArgumentError("month must look like 2026-10")
+        if first > today:
+            raise ToolArgumentError("month can't be in the future")
+        return {"month": first.strftime("%Y-%m")}, first.strftime("%B %Y")
     period = args.get("period") or default
     if period not in PERIODS:
         raise ToolArgumentError(f"period must be one of {', '.join(PERIODS)}")
@@ -817,16 +921,31 @@ EVENT_WORDS = {"not_reporting": "router not reporting", "gateway_down": "gateway
 
 def get_network_events(args):
     """Outages and restarts on the Network page, newest first."""
-    _no_extra_keys(args, ("limit",))
+    _no_extra_keys(args, ("limit", "start_date", "end_date"))
     limit = _optional_int(args, "limit", 1, 30, 15)
-    found = network.events(NETWORK_ROUTER, limit=limit)
-    return {"events": [{
+    span = _date_range(args, 366)
+    note = None
+    if span:
+        since, until = _utc_span(*span)
+        everything = network.events(NETWORK_ROUTER, limit=100)
+        found = [e for e in everything if since <= _utc_moment(e["started_at"]) < until][:limit]
+        if len(everything) == 100 and _utc_moment(everything[-1]["started_at"]) > since:
+            note = (f"only the latest 100 events are kept here; the oldest is "
+                    f"{_nairobi(everything[-1]['started_at'])}, so earlier ones in the range may be missing")
+    else:
+        found = network.events(NETWORK_ROUTER, limit=limit)
+    result = {"events": [{
         "what": EVENT_WORDS.get(e["type"], e["type"]), "link": e.get("link"),
         "started": _nairobi(e["started_at"]), "ended": _nairobi(e["ended_at"]),
         "lasted": _duration(e["duration_s"]), "ongoing": e["ongoing"],
         "cause": {"restart": "the router restarted or lost power",
                   "connectivity": "the router stayed up but lost its way out (upstream or gateway)"}.get(e.get("cause")),
     } for e in found]}
+    if span:
+        result["range"] = {"from": span[0].isoformat(), "to": span[1].isoformat(), "matching": len(found)}
+    if note:
+        result["note"] = note
+    return result
 
 
 # ---- Site monitoring (Status / Trends) ----
@@ -834,7 +953,7 @@ def get_network_events(args):
 def get_fleet_report(args):
     """Every monitored site over a period (the Trends tab): uptime, outages,
     longest outage, flapping, people connected. Worst uptime first."""
-    _no_extra_keys(args, ("period", "day"))
+    _no_extra_keys(args, ("period", "day", "week", "month"))
     window, label = _window(args)
     f = monitoring.get_fleet(False, **window)
     rows = sorted(f["sites"], key=lambda r: (r["uptime_pct"] is None, r["uptime_pct"] if r["uptime_pct"] is not None else 0))
@@ -871,7 +990,7 @@ def _monitored_site(name):
 def get_site_history(args):
     """One site's outages, uptime and people connected over a period (the
     site's own page). Contact details are left out: get_site_contact has them."""
-    _no_extra_keys(args, ("site", "period", "day"))
+    _no_extra_keys(args, ("site", "period", "day", "week", "month"))
     site, error = _monitored_site(_optional_text(args, "site", 60))
     if error:
         return error
@@ -897,15 +1016,21 @@ def get_site_history(args):
 def get_alert_log(args):
     """Site-down / recovered alerts the app sent (SMS, WhatsApp, in-app):
     counts by delivery status and the most recent ones. Never who they went to."""
-    _no_extra_keys(args, ("days", "status", "site"))
+    _no_extra_keys(args, ("days", "status", "site", "start_date", "end_date"))
     days = _optional_int(args, "days", 1, 90, 7)
     status = _optional_text(args, "status", 30)
     site = _optional_text(args, "site", 60)
-    until = datetime.utcnow()
-    data = sms_log.list_deliveries(until - timedelta(days=days), until, None, status)
+    span = _date_range(args, 366)
+    if span:
+        since, until = _utc_span(*span)
+        period = {"from": span[0].isoformat(), "to": span[1].isoformat()}
+    else:
+        until = datetime.utcnow()
+        since, period = until - timedelta(days=days), {"last_days": days}
+    data = sms_log.list_deliveries(since, until, None, status)
     rows = [r for r in data["rows"] if not site or _matches(site, r.get("site_name"))]
     return {
-        "days": days, "counts_by_status": data["counts"],
+        "period": period, "counts_by_status": data["counts"],
         "recent": [{"sent": _nairobi(r["sent_at"].isoformat() + "Z" if isinstance(r["sent_at"], datetime) else r["sent_at"]),
                     "site": r.get("site_name"), "alert": r["kind"], "channel": r["channel"], "status": r["status"]}
                    for r in rows[:MAX_ROWS * 2]],
@@ -999,24 +1124,31 @@ def get_stock(args):
 def get_stock_movements(args):
     """The Inventory Log: stock received, issued, returned or moved, newest
     first, optionally for one item, site or person."""
-    _no_extra_keys(args, ("search", "days"))
+    _no_extra_keys(args, ("search", "days", "start_date", "end_date"))
     search = _optional_text(args, "search", 60)
     days = _optional_int(args, "days", 1, 180, 30)
-    since = datetime.utcnow() - timedelta(days=days)
+    span = _date_range(args, 366)
+    if span:
+        since, until = _utc_span(*span)
+    else:
+        since, until = datetime.utcnow() - timedelta(days=days), None
     rows = []
     log_rows = inventory_transactions.get_transaction_log(None, None, None, 500)
     for t in log_rows:
-        when = t["created_at"]
-        moment = datetime.fromisoformat(when.replace("Z", "")) if isinstance(when, str) else when
-        if moment is not None and moment < since:
+        moment = _utc_moment(t["created_at"])
+        if moment is not None and (moment < since or (until is not None and moment >= until)):
             continue
         if search and not _matches(search, t["category_name"], t["sku_or_spec"], t["site_location_name"],
                                    t["issued_to_name"], t["to_location_name"], t["from_location_name"]):
             continue
         rows.append(t)
     newest = log_rows[0]["created_at"] if log_rows else None
+    oldest = _utc_moment(log_rows[-1]["created_at"]) if len(log_rows) == 500 else None
     return {
-        "days": days, "matching": len(rows),
+        "period": ({"from": span[0].isoformat(), "to": span[1].isoformat()} if span else {"last_days": days}),
+        "matching": len(rows),
+        **({"note": f"only the latest 500 movements are searched (back to {_nairobi(oldest.isoformat() + 'Z')}), "
+                    "so earlier ones in the range may be missing"} if oldest and oldest > since else {}),
         # So "nothing in the last 30 days" isn't read as "nothing ever".
         "newest_movement_ever": _nairobi(newest if isinstance(newest, str) or newest is None else newest.isoformat() + "Z"),
         "movements": [{
@@ -1045,6 +1177,19 @@ def get_how_to(args):
     _no_extra_keys(args, {"topic"})
     topic = _optional_text(args, "topic", 200) or ""
     return app_guide.how_to(_viewer.get(), topic, has_permission, is_admin)
+
+
+# Any calendar day, week or month for the monitoring tools.
+WINDOW_PROPERTIES = {
+    "period": {"type": "string", "enum": list(PERIODS), "description": "default this_week"},
+    "day": {"type": "string", "description": "YYYY-MM-DD: one specific day"},
+    "week": {"type": "string", "description": "YYYY-MM-DD: any day in the Monday-Sunday week wanted"},
+    "month": {"type": "string", "description": "YYYY-MM: a calendar month, e.g. 2026-10 for October"},
+}
+DATE_RANGE_PROPERTIES = {
+    "start_date": {"type": "string", "description": "YYYY-MM-DD, first day of any range (Nairobi)"},
+    "end_date": {"type": "string", "description": "YYYY-MM-DD, last day (default today)"},
+}
 
 
 def _schema(name, description, properties=None, required=()):
@@ -1090,7 +1235,11 @@ TOOLS = {
         "14-day total, share of the network total, the network total, "
         "last 7 days vs the 7 before, yesterday vs the same weekday last week, and the Revenue Report's "
         "flag (investigate / needs attention / doing well) with the reason. Use for 'which sites make the "
-        "most', 'which are doing badly', 'top earners that are slipping', comparing all sites.")),
+        "most', 'which are doing badly', 'top earners that are slipping', comparing all sites. For a ranking "
+        "over any other period (a month, a week, between two dates, e.g. 'where did Maji rank in October'), "
+        "pass start_date and end_date: every site ranked by its total for that period.",
+        {"start_date": {"type": "string", "description": "first day, YYYY-MM-DD (e.g. 2026-10-01 for October)"},
+         "end_date": {"type": "string", "description": "last day, YYYY-MM-DD (e.g. 2026-10-31); stops at yesterday"}})),
     "get_site_status": (get_site_status, {"admin"}, _schema(
         "get_site_status",
         "Live status of the monitored hotspot SITES (locations such as ACK, Red Soil): online/offline, "
@@ -1131,24 +1280,24 @@ TOOLS = {
     "get_network_events": (get_network_events, {"admin"}, _schema(
         "get_network_events",
         "Network outages and restarts, newest first: router not reporting (with the likely cause), "
-        "gateway not responding or link down (with which link), router restarted.",
-        {"limit": {"type": "integer", "description": "how many, 1-30 (default 15)"}})),
+        "gateway not responding or link down (with which link), router restarted. Give start_date/end_date "
+        "for any period ('outages in October', 'last weekend').",
+        {"limit": {"type": "integer", "description": "how many, 1-30 (default 15)"}, **DATE_RANGE_PROPERTIES})),
 
     # ---- Site monitoring ----
     "get_fleet_report": (get_fleet_report, {"admin"}, _schema(
         "get_fleet_report",
         "Every monitored hotspot site over a period: uptime %, number of outages, longest outage, flaps, "
         "average and peak people connected, plus the network-wide uptime. Sorted worst uptime first. Use "
-        "for 'which sites had the most downtime', 'uptime this week', 'most reliable sites'.",
-        {"period": {"type": "string", "enum": list(PERIODS), "description": "default this_week"},
-         "day": {"type": "string", "description": "YYYY-MM-DD, one specific day instead of a period"}})),
+        "for 'which sites had the most downtime', 'uptime this week', 'most reliable sites'. Any day, week or "
+        "month can be asked for ('uptime in October' = month 2026-10).",
+        {**WINDOW_PROPERTIES})),
     "get_site_history": (get_site_history, {"admin"}, _schema(
         "get_site_history",
         "One site's monitoring over a period: state now and since when, uptime %, total downtime, each "
-        "outage with start/end/length, flaps, people connected (average, peak, unique) and busiest hours.",
-        {"site": {"type": "string", "description": "the site name, or part of it"},
-         "period": {"type": "string", "enum": list(PERIODS), "description": "default this_week"},
-         "day": {"type": "string", "description": "YYYY-MM-DD, one specific day instead of a period"}},
+        "outage with start/end/length, flaps, people connected (average, peak, unique) and busiest hours. "
+        "Any day, week or month ('ACK in October' = month 2026-10).",
+        {"site": {"type": "string", "description": "the site name, or part of it"}, **WINDOW_PROPERTIES},
         required=("site",))),
     "get_alert_log": (get_alert_log, {"admin"}, _schema(
         "get_alert_log",
@@ -1156,7 +1305,7 @@ TOOLS = {
         "and the recent ones (when, site, kind, channel, status). Does not show who they were sent to.",
         {"days": {"type": "integer", "description": "how far back, 1-90 (default 7)"},
          "status": {"type": "string", "description": "e.g. sent, failed, not_configured"},
-         "site": {"type": "string", "description": "part of a site name"}})),
+         "site": {"type": "string", "description": "part of a site name"}, **DATE_RANGE_PROPERTIES})),
 
     # ---- Batteries ----
     "get_batteries": (get_batteries, {"admin"}, _schema(
@@ -1185,7 +1334,7 @@ TOOLS = {
         "quantity/length, from/to, site, who it was issued to and who logged it. Use for 'what was issued "
         "to X', 'what went to site Y', 'what came in this week'.",
         {"search": {"type": "string", "description": "part of an item, SKU, site, location or person's name"},
-         "days": {"type": "integer", "description": "how far back, 1-180 (default 30)"}})),
+         "days": {"type": "integer", "description": "how far back, 1-180 (default 30)"}, **DATE_RANGE_PROPERTIES})),
     "get_cable_stock": (get_cable_stock, {"admin"}, _schema(
         "get_cable_stock",
         "Cable reels in stock per cable spec with metres remaining, and offcuts per spec.")),
