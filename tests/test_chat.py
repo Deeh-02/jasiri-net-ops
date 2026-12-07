@@ -632,9 +632,35 @@ class SitePerformanceTool(unittest.TestCase):
         self.assertEqual(sites[1]["flag_for_yesterday"], "doing well")
         self.assertEqual(sites[2]["average_per_day_last_14_days"], "KSh 420.50")
 
-    def test_takes_no_arguments(self):
+    def test_takes_no_other_arguments(self):
         with self.assertRaises(assistant_tools.ToolArgumentError):
             assistant_tools.get_site_performance({"sql": "select 1"})
+
+    def test_any_period_can_be_ranked(self):
+        """'What ranking was Maji Mazuri in October?' used to get 'the tool only covers 14 days'."""
+        report = {"status_day": "2026-12-07", "sites": [perf_row("Maji", "420", "3.2"), perf_row("ACK", "1250", "-24.0"),
+                                                        perf_row("Garage", "900", None)]}
+        window = {"first": date(2026, 10, 1), "last": date(2026, 10, 31),
+                  "totals": {"ACK": Decimal(31000), "Maji": Decimal(15500)}}
+        with mock.patch.object(assistant_tools, "now_eat", return_value=datetime(2026, 12, 8, 1, 50)), \
+                mock.patch.object(assistant_tools, "_records_start", return_value=date(2026, 9, 1)), \
+                mock.patch.object(assistant_tools.revenue_report, "sites_report", return_value=report), \
+                mock.patch.object(assistant_tools.revenue_report, "site_window_totals", return_value=window) as totals:
+            result = assistant_tools.get_site_performance({"start_date": "2026-10-01", "end_date": "2026-10-31"})
+        self.assertEqual(totals.call_args.args, (date(2026, 10, 1), date(2026, 10, 31)))
+        self.assertEqual([(s["rank_by_total"], s["site"]) for s in result["sites"]],
+                         [(1, "ACK"), (2, "Maji"), (3, "Garage")])
+        self.assertEqual(result["sites"][1]["total"], "KSh 15,500")
+        self.assertEqual(result["sites"][1]["average_per_day"], "KSh 500")
+        self.assertEqual(result["sites"][2]["total"], "KSh 0")
+        self.assertEqual(result["period"], {"from": "2026-10-01", "to": "2026-10-31", "days": 31})
+        self.assertEqual(result["network_total"], "KSh 46,500")
+
+    def test_a_period_before_the_records_says_so(self):
+        with mock.patch.object(assistant_tools, "now_eat", return_value=datetime(2026, 12, 8, 1, 50)), \
+                mock.patch.object(assistant_tools, "_records_start", return_value=date(2026, 9, 1)):
+            result = assistant_tools.get_site_performance({"start_date": "2026-07-01", "end_date": "2026-07-31"})
+        self.assertIn("no_records", result)
 
 
 class SiteStatusFilter(unittest.TestCase):
@@ -679,6 +705,71 @@ class Periods(unittest.TestCase):
             for bad in ({"period": "forever"}, {"day": "2026-12-01"}, {"day": "soon"}):
                 with self.assertRaises(assistant_tools.ToolArgumentError):
                     assistant_tools._window(bad)
+
+    def test_any_week_or_month_can_be_asked_for(self):
+        with mock.patch.object(assistant_tools, "now_eat", return_value=NOW_EAT):
+            self.assertEqual(assistant_tools._window({"week": "2026-10-15"}), ({"week": "2026-10-12"}, "week of 12 Oct 2026"))
+            self.assertEqual(assistant_tools._window({"month": "2026-08"}), ({"month": "2026-08"}, "August 2026"))
+            self.assertEqual(assistant_tools._window({"month": "2026-09-14"})[0], {"month": "2026-09"})
+            for bad in ({"week": "2026-12-01"}, {"month": "2026-12"}, {"month": "Oct"}):
+                with self.assertRaises(assistant_tools.ToolArgumentError, msg=bad):
+                    assistant_tools._window(bad)
+
+    def test_date_ranges_are_nairobi_days(self):
+        with mock.patch.object(assistant_tools, "now_eat", return_value=NOW_EAT):
+            self.assertIsNone(assistant_tools._date_range({}, 30))
+            self.assertEqual(assistant_tools._date_range({"start_date": "2026-10-01", "end_date": "2026-10-31"}, 366),
+                             (date(2026, 10, 1), date(2026, 10, 31)))
+            self.assertEqual(assistant_tools._date_range({"start_date": "2026-11-01", "end_date": "2027-01-01"}, 366),
+                             (date(2026, 11, 1), date(2026, 11, 4)))
+            for bad in ({"end_date": "2026-10-01"}, {"start_date": "2026-12-01"},
+                        {"start_date": "2026-10-05", "end_date": "2026-10-01"}):
+                with self.assertRaises(assistant_tools.ToolArgumentError, msg=bad):
+                    assistant_tools._date_range(bad, 366)
+        self.assertEqual(assistant_tools._utc_span(date(2026, 10, 1), date(2026, 10, 31)),
+                         (datetime(2026, 9, 30, 21, 0), datetime(2026, 10, 31, 21, 0)))
+
+    def test_monitoring_tools_take_a_month(self):
+        fleet = {"since": "2026-09-30T21:00:00Z", "until": "2026-10-31T21:00:00Z", "totals": {}, "sites": []}
+        with mock.patch.object(assistant_tools, "now_eat", return_value=NOW_EAT), \
+                mock.patch.object(assistant_tools.monitoring, "get_fleet", return_value=fleet) as call:
+            result = assistant_tools.get_fleet_report({"month": "2026-10"})
+        self.assertEqual(call.call_args.kwargs, {"month": "2026-10"})
+        self.assertEqual(result["period"], "October 2026")
+
+    def test_alerts_for_any_range(self):
+        with mock.patch.object(assistant_tools, "now_eat", return_value=NOW_EAT), \
+                mock.patch.object(assistant_tools.sms_log, "list_deliveries",
+                                  return_value={"rows": [], "counts": {"sent": 4}}) as call:
+            result = assistant_tools.get_alert_log({"start_date": "2026-10-01", "end_date": "2026-10-31"})
+        self.assertEqual(call.call_args.args[:2], (datetime(2026, 9, 30, 21, 0), datetime(2026, 10, 31, 21, 0)))
+        self.assertEqual(result["period"], {"from": "2026-10-01", "to": "2026-10-31"})
+
+    def test_network_events_for_any_range(self):
+        events = [{"type": "uplink_down", "link": "Airtel", "started_at": t, "ended_at": None, "duration_s": 60,
+                   "ongoing": False, "cause": None}
+                  for t in ("2026-11-02T10:00:00Z", "2026-10-31T22:00:00Z", "2026-10-15T08:00:00Z",
+                            "2026-09-30T20:00:00Z")]
+        with mock.patch.object(assistant_tools, "now_eat", return_value=NOW_EAT), \
+                mock.patch.object(assistant_tools.network, "events", return_value=events) as call:
+            result = assistant_tools.get_network_events({"start_date": "2026-10-01", "end_date": "2026-10-31"})
+        self.assertEqual(call.call_args.kwargs, {"limit": 100})
+        # 31 Oct 22:00 UTC is 1 Nov in Nairobi; 30 Sep 20:00 UTC is still 30 Sep there.
+        self.assertEqual([e["started"] for e in result["events"]], ["Thu 15/10/2026 11:00"])
+        self.assertEqual(result["range"]["matching"], 1)
+
+    def test_stock_movements_for_any_range(self):
+        def row(when, item):
+            return {"created_at": when, "category_name": item, "sku_or_spec": None, "site_location_name": None,
+                    "issued_to_name": None, "to_location_name": None, "from_location_name": None, "action": "issue",
+                    "qty_or_length": 1, "logged_by_name": "x", "status": None, "length_used": None,
+                    "length_returned": None, "notes": None}
+        log_rows = [row("2026-11-03T08:00:00Z", "Router"), row("2026-10-20T08:00:00Z", "ONU"),
+                    row("2026-09-10T08:00:00Z", "Cable")]
+        with mock.patch.object(assistant_tools, "now_eat", return_value=NOW_EAT), \
+                mock.patch.object(assistant_tools.inventory_transactions, "get_transaction_log", return_value=log_rows):
+            result = assistant_tools.get_stock_movements({"start_date": "2026-10-01", "end_date": "2026-10-31"})
+        self.assertEqual([m["item"] for m in result["movements"]], ["ONU"])
 
     def test_durations_are_worked_out_for_the_model(self):
         self.assertEqual([assistant_tools._duration(x) for x in (None, 40, 300, 3725, 90061)],
