@@ -133,14 +133,16 @@ class ToolsByPermission(unittest.TestCase):
         return {t["function"]["name"] for t in assistant_tools.tools_for(user)}
 
     def test_admin_gets_every_tool(self):
-        self.assertEqual(self.names(ADMIN), set(assistant_tools.TOOLS))
+        # The SQL tools of agent mode are only offered once their role is set up (tests/test_agent.py).
+        with mock.patch.dict("os.environ", {"AGENT_DATABASE_URL": "postgresql://agent@localhost/x"}):
+            self.assertEqual(self.names(ADMIN), set(assistant_tools.TOOLS))
         self.assertEqual(set(assistant_tools.TOOLS), {
             "get_revenue_summary", "get_revenue_history", "get_site_performance", "get_site_status",
             "get_site_contact", "get_packages", "lookup_customer", "get_customer",
             "get_network_status", "get_pppoe_clients", "get_network_events", "get_onus", "get_onu_live",
             "get_fleet_report", "get_site_history", "get_alert_log",
             "get_batteries", "get_battery_history", "get_stock", "get_stock_movements", "get_cable_stock",
-            "get_how_to"})
+            "get_how_to", "get_situation", "describe_data", "query_data"})
 
     def test_every_tool_has_an_access_rule(self):
         self.assertEqual(set(assistant_tools.ACCESS), set(assistant_tools.TOOLS))
@@ -163,7 +165,7 @@ class ToolsByPermission(unittest.TestCase):
         with perms(("sites", "view_network")):
             self.assertEqual(self.names(TECHNICIAN), {"lookup_customer", "get_customer", "get_network_status",
                                                       "get_pppoe_clients", "get_network_events", "get_onus", "get_onu_live",
-                                                      "get_how_to"})
+                                                      "get_how_to", "get_situation"})
 
     def test_no_permissions_only_the_app_guide(self):
         with perms():

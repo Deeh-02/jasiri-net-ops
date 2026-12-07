@@ -4,8 +4,11 @@ Each tool is one fixed, read-only lookup that calls the same function a page
 of the app uses (the Revenue Report, Site Status, Trends, the Network page,
 Batteries, Stock, Inventory Log, the SMS log, Packages, the customer list),
 so the assistant sees the same numbers the page shows. One tool per page or
-report, not per question. The model picks a tool and fills in a few checked arguments; it never
-writes SQL, never names a table, and cannot change anything.
+report, not per question. The model picks a tool and fills in a few checked arguments, and
+cannot change anything. The one exception to "fixed lookups" is agent mode (db/agent.py, 2026-12-07):
+get_situation runs several of these tools in one call, and for admins only, once AGENT_DATABASE_URL
+is set, describe_data / query_data let the model write one read-only SELECT through a separate,
+column-restricted Postgres role for questions no tool here covers.
 
 WHO GETS WHAT is decided here in code, never by the prompt. Since
 2026-11-11 (owner's call) everyone can use the assistant, but each tool
@@ -36,7 +39,7 @@ import re
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
-from db import app_guide, batteries, customers, inventory_reports, inventory_transactions, monitoring, network, smartolt
+from db import agent, app_guide, batteries, customers, inventory_reports, inventory_transactions, monitoring, network, smartolt
 from db import revenue_config, revenue_daily, revenue_report, sites, sms_log
 from db.connection import EAT, db_cursor, now_eat
 from db.revenue_logic import MODES, compare, format_kes, slope_pct_of_mean, trend_label
@@ -90,7 +93,7 @@ def allowed(current_user, name):
     """Whether this person may use this tool: admins everything; anyone else
     needs one of the permissions in ACCESS. Unknown tool: no."""
     access = ACCESS.get(name)
-    if access is None or not current_user:
+    if access is None or not current_user or not agent.available(name):
         return False
     if is_admin(current_user) or access == EVERYONE:
         return True
@@ -1222,6 +1225,11 @@ TOOLS = {
         "answering; never decide yourself that a task isn't covered. Only returns steps for what this "
         "person's account can do. With no topic: the list of things they can do.",
         {"topic": {"type": "string", "description": "what they want to do, in their words"}})),
+
+    # ---- Agent mode (db/agent.py): general tools for what no tool above covers ----
+    "get_situation": (agent.get_situation, None, agent.SCHEMAS["get_situation"]),
+    "describe_data": (agent.describe_data, None, agent.SCHEMAS["describe_data"]),
+    "query_data": (agent.query_data, None, agent.SCHEMAS["query_data"]),
 }
 
 # Who may use each tool. Admins: all. Anyone else needs one of the listed
@@ -1243,6 +1251,10 @@ ACCESS = {
     "get_stock": [("inventory_items", "view")], "get_cable_stock": [("inventory_items", "view")],
     "get_stock_movements": [("inventory_transactions", "view")],
     "get_how_to": EVERYONE,
+    # Anyone who can see at least one of its sections; it then shows only those.
+    "get_situation": _STATUS + _NETWORK + [("reports", "view"), ("inventory_items", "view")],
+    # Raw database reads: admins only, and only once AGENT_DATABASE_URL is set.
+    "describe_data": ADMIN_ONLY, "query_data": ADMIN_ONLY,
 }
 
 
@@ -1258,6 +1270,7 @@ LABELS = {
     "get_stock_movements": "inventory log", "get_cable_stock": "cable stock",
     "get_customer": "customer profile", "get_onus": "OLT ONU list", "get_onu_live": "OLT (live)",
     "get_how_to": "app guide",
+    "get_situation": "situation overview", "describe_data": "database tables", "query_data": "database query",
 }
 
 

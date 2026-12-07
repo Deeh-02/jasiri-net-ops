@@ -89,7 +89,7 @@ ask_deepseek.py        # DeepSeek delegation script (see DELEGATION.md)
 ```
 Domain boundary is `auth` / `permissions` / `sites` / `batteries` (includes
 movements) / `users` / `inventory`, both backend and frontend. The admin
-assistant (`routers/chat.py`, `db/assistant_tools.py`, `db/deepseek.py`)
+assistant (`routers/chat.py`, `db/assistant_tools.py`, `db/agent.py`, `db/deepseek.py`)
 owns no tables: its tools only call other domains' existing read
 functions, the same way any other cross-domain read is allowed. See
 ARCHITECTURE.md's Integration approach for how they're allowed to talk to
