@@ -246,7 +246,12 @@ def describe_data(args):
         names, rows = _run_sql(
             """SELECT c.table_name, string_agg(c.column_name, ', ' ORDER BY c.ordinal_position),
                       max(GREATEST(pc.reltuples, 0))::bigint,
-                      obj_description(format('public.%I', c.table_name)::regclass, 'pg_class')
+                      obj_description(format('public.%I', c.table_name)::regclass, 'pg_class'),
+                      bool_or(pc.relrowsecurity AND NOT EXISTS (
+                          SELECT 1 FROM pg_policies p
+                          WHERE p.schemaname = 'public' AND p.tablename = c.table_name
+                            AND p.cmd IN ('SELECT', 'ALL')
+                            AND (current_user = ANY (p.roles) OR 'public' = ANY (p.roles))))
                FROM information_schema.columns c
                LEFT JOIN pg_class pc ON pc.relname = c.table_name
                     AND pc.relnamespace = 'public'::regnamespace
@@ -255,10 +260,14 @@ def describe_data(args):
     except SqlRejected as e:
         raise ToolArgumentError(str(e))
     tables = [{"table": t, "columns": ", ".join(c for c in (cols or "").split(", ") if not SENSITIVE_COLUMN.search(c)),
-               "approx_rows": n, **({"note": d} if d else {})} for t, cols, n, d in rows]
+               "approx_rows": n, **({"note": d} if d else {}), **({"rows_hidden": True} if hidden else {})}
+              for t, cols, n, d, hidden in rows]
     result = {"tables": tables, "note": "approx_rows is Postgres's estimate. Pass a table name for column types."}
+    if any(t.get("rows_hidden") for t in tables):
+        result["note"] += (" rows_hidden: row security hides that table's rows from the assistant, so a query "
+                           "on it returns nothing. Say you can't see that data; never report it as 0.")
     if len(json.dumps(result)) > MAX_RESULT_CHARS:
-        result = {"tables": [t["table"] for t in tables],
+        result = {"tables": [t["table"] + (" (rows hidden)" if t.get("rows_hidden") else "") for t in tables],
                   "note": "too many to show columns; call describe_data with a table name for its columns"}
     return result
 

@@ -77,10 +77,25 @@ FIXED_PROMPT_LINES = (
     "figures appear earlier in the conversation; never repeat or correct earlier figures from memory. "
     "Quote ranks and figures exactly as the tool gives them; never re-sort, re-rank or recalculate them "
     "yourself. If you notice an earlier answer was wrong, say so plainly and give the checked figures.\n"
+    "An earlier answer of yours that ends with '[Looked up for that answer: ...]' was based on those "
+    "lookups; the app adds that note, so never say such an answer wasn't looked up, and never write the "
+    "note yourself.\n"
     "Write plain text only: no markdown, no asterisks, no tables. Short lines or simple '-' lists are fine."
 )
 
 MAX_TOOL_CALLS_PER_ROUND = 5
+
+# Agent mode (2026-12-08): with the database tools on, the model still answered
+# "I can't look that up, there's no tool for activity reports" without trying
+# them. An answer like that, with no lookup at all, goes back once with this.
+CANT = re.compile(r"(can'?t|cannot|can not|unable to|not able to) (look|check|find|see|get|give)|no tool|"
+                  r"isn'?t something I can|don'?t have (a tool|access|that (data|information))", re.I)
+SQL_NUDGE = ("(Automatic check, not from the user.) You said you can't look that up, but you didn't try. "
+             "You have describe_data and query_data: call describe_data, find the table that holds this, "
+             "and answer from query_data. Only if no table holds it, say so.")
+
+# The note build_messages() adds to earlier answers; removed if the model copies it.
+LOOKED_UP_NOTE = re.compile(r"\s*\[Looked up for that answer:[^\]]*\]")
 
 # The grounding check. A number in the answer counts as "from the data" only
 # if a lookup succeeded for this question; numbers the admin typed, and the
@@ -135,6 +150,11 @@ class ChatTurn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     role: Literal["user", "assistant"]   # "system" and "tool" are rejected (422)
     content: str = Field(min_length=1)
+    # The "Checked: ..." labels the server sent with an earlier answer, sent back
+    # so the model knows that answer was looked up (2026-12-08: without it, it told
+    # the admin "I hadn't actually looked it up" about an answer it had). Only
+    # known tool labels are used; anything else is dropped in build_messages().
+    checked: list[str] = Field(default_factory=list, max_length=12)
 
 
 class ChatRequest(BaseModel):
@@ -235,11 +255,16 @@ def build_messages(body, current_user=None):
     if current_user is not None and not assistant_tools.is_admin(current_user):
         system += "\n" + STAFF_LINE
     staff = current_user is not None and not assistant_tools.is_admin(current_user)
+    known = set(assistant_tools.LABELS.values())
     turns = []
     for t in body.messages:
         content = t.content
         if staff and t.role == "assistant" and _hides_sales(content):
             content = neutral_reply(current_user)
+        elif t.role == "assistant":
+            labels = [c for c in dict.fromkeys(t.checked) if c in known]
+            if labels:
+                content += f"\n[Looked up for that answer: {', '.join(labels)}]"
         turns.append({"role": t.role, "content": content})
     return [{"role": "system", "content": system}] + turns
 
@@ -286,7 +311,8 @@ def run_conversation(messages, current_user, ask_model=deepseek.chat):
     timeout = _setting("CHAT_TIMEOUT_SECONDS", 30)
     question = next((m["content"] for m in reversed(messages) if m.get("role") == "user"), "")
     today = today_text()
-    checked, nudged, guide_nudged, called = [], False, False, set()
+    checked, nudged, guide_nudged, sql_nudged, called = [], False, False, False, set()
+    has_sql = any(t["function"]["name"] == "query_data" for t in tools)
     has_guide = any(t["function"]["name"] == "get_how_to" for t in tools)
     for _round in range(_setting("CHAT_MAX_TOOL_ROUNDS", 6) + 1):
         reply = ask_model(messages, tools=tools or None, timeout_seconds=timeout)
@@ -299,6 +325,13 @@ def run_conversation(messages, current_user, ask_model=deepseek.chat):
                          current_user.get("id"))
                 messages.append({"role": "assistant", "content": text})
                 messages.append({"role": "user", "content": HOW_TO_NUDGE})
+                continue
+            if has_sql and not called and not sql_nudged and CANT.search(text):
+                sql_nudged = True
+                log.info("assistant said it can't look something up without trying the database; asked it to "
+                         "check (user=%s)", current_user.get("id"))
+                messages.append({"role": "assistant", "content": text})
+                messages.append({"role": "user", "content": SQL_NUDGE})
                 continue
             if not checked and _ungrounded_figures(text, question, today):
                 if tools and not nudged:
@@ -314,7 +347,7 @@ def run_conversation(messages, current_user, ask_model=deepseek.chat):
             if not assistant_tools.is_admin(current_user) and _hides_sales(text):
                 log.info("assistant: staff answer mentioned admins about sales; replaced (user=%s)", current_user.get("id"))
                 text = neutral_reply(current_user)
-            return {"reply": text, "checked": checked}
+            return {"reply": LOOKED_UP_NOTE.sub("", text).strip() or text, "checked": checked}
         if not tools:
             break  # a model asking for tools it was never given: don't run anything
         messages.append({"role": "assistant", "content": reply.get("content") or "", "tool_calls": calls})

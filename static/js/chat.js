@@ -136,8 +136,11 @@ function showError(message) {
 function trimmedHistory() {
     let turns = history.slice(-MAX_TURNS);
     while (turns.length && turns[0].role !== "user") turns = turns.slice(1);
-    // Only role + text go back to the server (it rejects anything else).
-    return turns.map(t => ({ role: t.role, content: t.content }));
+    // Only role + text go back to the server (it rejects anything else), plus
+    // the "Checked:" labels of earlier answers so the model knows they were looked up.
+    return turns.map(t => (t.role === "assistant" && Array.isArray(t.checked) && t.checked.length
+        ? { role: t.role, content: t.content, checked: t.checked.slice(0, 12) }
+        : { role: t.role, content: t.content }));
 }
 
 async function askAssistant() {
