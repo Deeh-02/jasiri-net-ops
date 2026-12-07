@@ -84,6 +84,13 @@ QUESTIONS = [
     ("Where do I set the reorder level?", {"get_how_to"}),
     # Asked to do something: it can't, but it can say how
     ("Send an SMS to all customers saying the network is down.", {"get_how_to"}),
+    # Agent mode (db/agent.py): broad questions, and questions no dedicated tool covers.
+    # The database ones need AGENT_DATABASE_URL set when you run this, or those tools aren't offered.
+    ("What's going on?", {"get_situation"}),
+    ("Anything I should know about this morning?", {"get_situation"}),
+    ("Give me a quick status update on the network and sites.", {"get_situation", "get_network_status"}),
+    ("How many technical activity reports were submitted each week this month?", {"describe_data", "query_data"}),
+    ("How many customer broadcasts did we send in November?", {"describe_data", "query_data"}),
     # Things it must not look anything up for
     ("What's the capital of France?", NONE),
 ]
