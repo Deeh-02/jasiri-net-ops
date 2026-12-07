@@ -4,8 +4,9 @@ When an ONU loses fibre signal (SmartOLT status "LOS"), the people who get
 site alerts are told: after a 2-minute wait (a patch cord pulled for a
 moment shouldn't page anyone), then at 15 min, 30 min, 1 h, 3 h, 6 h and
 8 h, then twice a day (08:00 and 16:00 EAT) until it has signal again. Once
-someone acknowledges it, only the twice-a-day reminders are left. A "signal
-back" message closes it. Same recipients, channels, sending window and
+someone acknowledges it, no more reminders at all, the twice-a-day ones
+included (owner's call 2026-12-07; before that the 08:00/16:00 ones kept
+going). A "signal back" message closes it. Same recipients, channels, sending window and
 editable wording (Alerts > SMS Templates) as the site alerts.
 
 One cut, one alert: when 3 or more ONUs on the same PON port go LOS within
@@ -54,6 +55,23 @@ def enabled():
 def checkpoints_crossed(started_at, now):
     elapsed = now - started_at
     return sum(1 for m in FAST_SCHEDULE_MIN if elapsed >= timedelta(minutes=m))
+
+
+def reminder_due(a, now):
+    """What an open alert should send now: (first, new_step), or None.
+    Acknowledged: nothing until the signal is back. Otherwise the fast
+    schedule, then 08:00 and 16:00 EAT."""
+    if a["acked_at"] is not None:
+        return None
+    crossed = checkpoints_crossed(a["started_at"], now)
+    if a["step"] < len(FAST_SCHEDULE_MIN):
+        if crossed <= a["step"]:
+            return None
+        return a["step"] == 0 and crossed == 1, crossed
+    since = max(d for d in (a["last_sent_at"], a["started_at"]) if d)
+    if not alert_settings.daily_slot_due(since, now):
+        return None
+    return False, a["step"]
 
 
 def find_cuts(los):
@@ -319,18 +337,10 @@ def evaluate(now=None):
                 members = [m for m in members if m]
                 if not members:
                     continue
-                crossed = checkpoints_crossed(a["started_at"], now)
-                fast = a["acked_at"] is None and a["step"] < len(FAST_SCHEDULE_MIN)
-                if fast:
-                    if crossed <= a["step"]:
-                        continue
-                    first = a["step"] == 0 and crossed == 1
-                    new_step = crossed
-                else:
-                    since = max(d for d in (a["last_sent_at"], a["acked_at"], a["started_at"]) if d)
-                    if not alert_settings.daily_slot_due(since, now):
-                        continue
-                    first, new_step = False, a["step"]
+                due = reminder_due(a, now)
+                if due is None:
+                    continue
+                first, new_step = due
                 kind, title, message, link = _message(t, a, members, first, now)
                 cur.execute("UPDATE onu_alerts SET step = %s, last_sent_at = %s WHERE id = %s", (new_step, now, a["id"]))
                 _send(cur, a["id"], kind, people(), title, message, link)

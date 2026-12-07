@@ -1590,7 +1590,7 @@ function losCard(a, compact = false) {
     if (a.pon && a.members.length) card.append(el("div", "olt-dim", a.members.join(", ")));
     const foot = el("div", "olt-los-foot");
     if (a.acked_at) {
-        foot.append(el("span", "olt-dim", `Acknowledged by ${a.acked_by || "someone"} ${when(a.acked_at)}${a.ack_note ? ` · ${a.ack_note}` : ""}. Reminders at 08:00 and 16:00 until it's back.`));
+        foot.append(el("span", "olt-dim", `Acknowledged by ${a.acked_by || "someone"} ${when(a.acked_at)}${a.ack_note ? ` · ${a.ack_note}` : ""}. No more reminders; you'll hear when it's back.`));
     } else {
         foot.append(el("span", "olt-dim", `${a.messages_sent ? `${a.messages_sent} alert${a.messages_sent === 1 ? "" : "s"} sent` : "First alert after 2 minutes"}.`));
         const b = button("Acknowledge", "btn-secondary olt-small", { ack: a.id });
@@ -1626,7 +1626,7 @@ function renderOnuLos() {
 async function ackLos(id) {
     const ok = await confirmDialog({
         title: "Acknowledge this LOS?",
-        message: "Someone is dealing with it. The fast reminders stop; it will only be brought up at 08:00 and 16:00 until the fibre is back.",
+        message: "Someone is dealing with it. The reminders stop, including the 08:00 and 16:00 ones; everyone still gets the message when the fibre is back.",
         confirmLabel: "Acknowledge",
     });
     if (!ok) return;

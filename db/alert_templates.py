@@ -140,7 +140,7 @@ TEMPLATES = {
     "onu_los_still": {
         "label": "ONU still LOS",
         "description": "Reminders at 15 min, 30 min, 1 h, 3 h, 6 h and 8 h, then twice a day (08:00 and "
-                       "16:00) until it has signal again. Once acknowledged, only the twice-a-day reminders.",
+                       "16:00) until it has signal again. Once acknowledged, no more reminders until it's back.",
         "default": "⚠ {{WHO}} still LOS — {{DURATION}} so far (since {{SINCE}} EAT). ONU {{ONU}}.",
         "placeholders": {
             "WHO": "Customer, hotspot site or ONU name",

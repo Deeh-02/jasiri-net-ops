@@ -59,6 +59,27 @@ class Schedule(unittest.TestCase):
         self.assertEqual([onu_alerts.duration(timedelta(minutes=m)) for m in (2, 60, 75, 1500)], ["2m", "1h", "1h 15m", "1d 1h"])
 
 
+class Reminders(unittest.TestCase):
+    def alert(self, **kw):
+        return {"started_at": T0, "step": 0, "last_sent_at": None, "acked_at": None, **kw}
+
+    def test_fast_schedule_then_twice_a_day(self):
+        self.assertEqual(onu_alerts.reminder_due(self.alert(), T0 + timedelta(minutes=3)), (True, 1))
+        self.assertIsNone(onu_alerts.reminder_due(self.alert(step=1, last_sent_at=T0), T0 + timedelta(minutes=10)))
+        done = len(onu_alerts.FAST_SCHEDULE_MIN)
+        # Last sent 18:00 EAT; the 08:00 EAT slot next morning is due.
+        last = T0 + timedelta(hours=8)
+        self.assertEqual(onu_alerts.reminder_due(self.alert(step=done, last_sent_at=last), T0 + timedelta(hours=22, minutes=1)),
+                         (False, done))
+
+    def test_acknowledged_sends_nothing_not_even_at_8_and_16(self):
+        acked = T0 + timedelta(minutes=20)
+        self.assertIsNone(onu_alerts.reminder_due(self.alert(step=2, acked_at=acked), T0 + timedelta(hours=2)))
+        done = len(onu_alerts.FAST_SCHEDULE_MIN)
+        for later in (timedelta(hours=22, minutes=1), timedelta(days=1, hours=6, minutes=1), timedelta(days=3)):
+            self.assertIsNone(onu_alerts.reminder_due(self.alert(step=done, acked_at=acked, last_sent_at=acked), T0 + later))
+
+
 class Deliveries(unittest.TestCase):
     """Every LOS message is logged for Reports > SMS Status, failures too."""
     def run_send(self, sms=(True, {"id": 1}), whatsapp=(False, {"error": "off"})):
