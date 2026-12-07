@@ -48,7 +48,16 @@ from decimal import Decimal
 import psycopg2
 from psycopg2 import errors as pg_errors
 
-from db.connection import CONNECT_TIMEOUT_SECONDS, EAT, _connection_slot, now_eat
+from contextlib import nullcontext
+
+from db import connection as _connection
+
+# Taken from db/connection.py when it has them. Older branches (main before the
+# network-health work) don't, and this module must still import there.
+EAT = getattr(_connection, "EAT", timezone(timedelta(hours=3), "EAT"))
+CONNECT_TIMEOUT_SECONDS = getattr(_connection, "CONNECT_TIMEOUT_SECONDS", 10)
+_connection_slot = getattr(_connection, "_connection_slot", nullcontext)
+now_eat = getattr(_connection, "now_eat", lambda: datetime.now(EAT))
 
 log = logging.getLogger(__name__)
 
