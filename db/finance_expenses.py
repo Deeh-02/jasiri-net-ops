@@ -42,13 +42,18 @@ def list_categories(include_retired=False):
 
 def existing_references(references):
     """Which of these codes are already saved (voided ones included: a voided
-    expense is un-voided, not pasted again)."""
+    expense is un-voided, not pasted again), as {code: how it was saved}:
+    {"title", "category", "voided"}. The AI is shown how, so a line in the
+    paste that covers a saved payment and a new one ("14 Nokia routers"
+    over two receipts, one saved as "6 Nokia routers") is read right."""
     wanted = [r for r in references if r]
     if not wanted:
-        return set()
+        return {}
     with db_cursor() as (conn, cur):
-        cur.execute("SELECT reference FROM expenses WHERE reference = ANY(%s)", (wanted,))
-        return {r[0] for r in cur.fetchall()}
+        cur.execute("""SELECT e.reference, e.description, c.name, e.voided_at IS NOT NULL
+                       FROM expenses e LEFT JOIN expense_categories c ON c.id = e.category_id
+                       WHERE e.reference = ANY(%s)""", (wanted,))
+        return {r[0]: {"title": r[1], "category": r[2], "voided": r[3]} for r in cur.fetchall()}
 
 
 def load_rules():

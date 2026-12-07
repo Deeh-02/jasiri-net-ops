@@ -24,6 +24,7 @@ plus expenses the AI found) have exactly the expected amounts and days; a
 acceptable answers list them as alternatives. Add the pastes that actually
 trip it up; that's what makes this useful.
 """
+import re
 import sys
 import threading
 import time
@@ -191,6 +192,19 @@ CASES = {
     "real_reversal": dict(paste="TKBB22CC33 Confirmed. Transaction TKCC33DD44 has been reversed. "
                                 "Your account balance is now Ksh3,000.00.", rows=[]),
 
+    # One line about several receipts: each title gets its own share
+    "two_receipts_one_line_one_saved": dict(
+        paste="14 Nokia routers\nDear SAMPLE OWNER, Transaction Ref: 20094507752 of KES 6,000.00 from A/c 1**4356 "
+              "to A/c +254**8687 on 30/11/2026 is Completed Bank Ref: BACAIAANTG57.\nAND ALSO THIS RECEIPT\n"
+              + bank_to_mpesa(7, "8,000.00", "+254**8687", D27),
+        rows=[(8000, D27)], titles={8000: r"^8 |\b8\b|^Nokia routers$"},
+        note="BACAIAANTG57 is a REAL saved code (6 Nokia routers, 30 Nov 2026): the new one is 8, not 14"),
+    "two_receipts_one_line": dict(
+        paste="14 Nokia routers\n" + bank_to_mpesa(8, "6,000.00", "+254**8687", D25) + "\n"
+              + bank_to_mpesa(9, "8,000.00", "+254**8687", D27),
+        rows=[(6000, D25), (8000, D27)], titles={6000: r"\b6\b|^Nokia routers$", 8000: r"\b8\b|^Nokia routers$"},
+        note="never 14 on each"),
+
     # Words the rules used to catch before the AI saw them
     "typed_reversed": dict(paste="KPLC token payment got reversed so I paid again 2,000 today", rows=[(2000, TODAY)]),
     "typed_received": dict(paste="received the 6 routers from Gibson, paid him 6k cash today", rows=[(6000, TODAY)]),
@@ -262,7 +276,14 @@ def _normal(amount, day):
 
 def passes(case, rows):
     have = sorted(_normal(amount, day) for amount, day, *_ in rows)
-    return any(have == sorted(_normal(a, d) for a, d in expected) for expected in case.get("alts", [case.get("rows")]))
+    if not any(have == sorted(_normal(a, d) for a, d in expected) for expected in case.get("alts", [case.get("rows")])):
+        return False
+    # titles: {amount: pattern} the row of that amount's title must match.
+    for amount, pattern in case.get("titles", {}).items():
+        titles = [title or "" for a, _, _, title in rows if a != "?" and Decimal(str(a)) == amount]
+        if not titles or not all(re.search(pattern, t, re.IGNORECASE) for t in titles):
+            return False
+    return True
 
 
 def main():

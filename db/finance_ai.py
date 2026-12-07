@@ -143,6 +143,16 @@ nothing said about this payment: pick the likeliest and give false.
 - "titles": payments the app read whose category a saved rule already gives (shown with \
 "category"). For each, give "title", worded as a "description" above, and "items" and \
 "payee" as for payees.
+- "already_saved": payment messages in the paste that are already in the books (saved \
+before), with the title they were saved under ("saved_as"). Never add one again (not in \
+found, not asked about), but they are part of what the owner pasted.
+- One line can be about several payments at once: "14 Nokia routers" above or below two \
+receipts means the two together bought 14 routers. Then each payment's title says its own \
+share, never the whole: from what the paste says, from an already-saved title ("6 Nokia \
+routers" saved, so the other receipt is "8 Nokia routers"), or from the price per item \
+the history shows when it fits every payment exactly (1,000 a router: 6,000 is 6 routers). \
+When the shares aren't clear, leave the count out ("Nokia routers"). The same goes for \
+items: each payment lists only what it paid for.
 - "pieces": everything else in the paste, in order, each with "comes_after": the id of the \
 payment just above it ("p…" or "t…"), or null. Pieces include payment messages in formats \
 the app doesn't know, from any bank or M-Pesa: read each from its whole text and work out \
@@ -437,12 +447,26 @@ def build_request(review, note, categories, history=None, examples=None, what_fo
         if entry is not None and len(entry.setdefault("lines_below", [])) < 6:
             entry["lines_below"].append(piece["text"][:200])
 
+    # Payments in the paste already in the books: never asked about or added
+    # again, but a line may cover them together with a new one.
+    already_saved = []
+    if only is None and not answers:
+        for item in review:
+            if item["status"] == "duplicate" and len(already_saved) < MAX_PAYEES_PER_CALL:
+                saved = item.get("saved_as") or {}
+                spent_on = item.get("spent_on")
+                already_saved.append({"amount": str(item["amount"]), "date": spent_on.isoformat() if spent_on else None,
+                                      "payee": scrub(item.get("payee")) or None,
+                                      "saved_as": scrub(saved.get("title"))[:120] or None,
+                                      "category": saved.get("category")})
+
     payload = {
         "paste": scrub(paste or "")[:MAX_PASTE_SENT] or None,
         "categories": [c["name"] for c in categories if c.get("is_active", True)],
         "examples": [_example(row) for row in (examples or [])],
         "payees": payees,
         "titles": titles,
+        "already_saved": already_saved,
         "pieces": pieces,
         "note": scrub((note or "").strip())[:MAX_NOTE_LENGTH] or None,
     }

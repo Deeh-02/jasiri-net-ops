@@ -78,6 +78,8 @@ def build_review(message_items, cash_items, rules, existing_references, categori
             continue
         if item.get("reference") and item["reference"] in existing_references:
             entry["status"] = "duplicate"
+            if isinstance(existing_references, dict) and existing_references[item["reference"]]:
+                entry["saved_as"] = existing_references[item["reference"]]
             review.append(entry)
             continue
         suggestion = _suggestion(item, rules, category_ids_by_name)

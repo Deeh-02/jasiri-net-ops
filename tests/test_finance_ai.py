@@ -144,6 +144,17 @@ class WhatIsSent(unittest.TestCase):
         self.assertNotIn("0712345678", payload["note"])
         self.assertIn("fuel", payload["note"])
 
+    def test_payments_already_saved_are_shown_with_how_they_were_saved(self):
+        # "14 Nokia routers" over two receipts, one saved before as "6 Nokia
+        # routers": the AI must see that to title the new one "8 ...".
+        saved = {"QA1BC2DE4G": {"title": "6 Nokia routers", "category": "Network equipment", "voided": False}}
+        items = finance_logic.build_review(read_messages(f"{TILL}\n{SEND}", TODAY), [], {}, saved, CATEGORIES)
+        payload, ids = finance_ai.build_request(items, "", CATEGORIES)
+        self.assertEqual([(s["amount"], s["saved_as"], s["category"]) for s in payload["already_saved"]],
+                         [("500.00", "6 Nokia routers", "Network equipment")])
+        self.assertEqual(len(payload["payees"]), 1)
+        self.assertNotIn("QA1BC2DE4G", ids.values())
+
     def test_names_of_accounts_are_not_sent(self):
         self.assertIsNone(finance_ai.ai_safe_account("Jane Doe"))
         self.assertEqual(finance_ai.ai_safe_account("550770"), "550770")
