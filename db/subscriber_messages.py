@@ -29,6 +29,7 @@ sent late: nobody wants "your pass ends in 12 min" an hour after it ended.
 """
 import logging
 import math
+import os
 import re
 import threading
 import time
@@ -232,12 +233,37 @@ def _settings(cur):
 
 
 def _general(cur):
-    cur.execute("SELECT quiet_enabled, quiet_start, quiet_end, updated_at, updated_by FROM subscriber_message_general")
+    cur.execute("SELECT quiet_enabled, quiet_start, quiet_end, updated_at, updated_by, sender_id FROM subscriber_message_general")
     r = cur.fetchone()
     if not r:
         return {"quiet_enabled": True, "quiet_start": datetime.strptime("21:00", "%H:%M").time(),
-                "quiet_end": datetime.strptime("07:00", "%H:%M").time(), "updated_at": None, "updated_by": None}
-    return {"quiet_enabled": r[0], "quiet_start": r[1], "quiet_end": r[2], "updated_at": r[3], "updated_by": r[4]}
+                "quiet_end": datetime.strptime("07:00", "%H:%M").time(), "updated_at": None, "updated_by": None,
+                "sender_id": None}
+    return {"quiet_enabled": r[0], "quiet_start": r[1], "quiet_end": r[2], "updated_at": r[3], "updated_by": r[4],
+            "sender_id": r[5]}
+
+
+# A sender name as SMS allows it: letters and digits (spaces, dots and dashes
+# inside), at most 11. HostPinnacle only sends one approved on the account.
+SENDER_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9 .-]{0,9}[A-Za-z0-9])?$")
+
+
+def clean_sender(value):
+    """(sender name or None for the usual one, error or None)."""
+    value = (value or "").strip()
+    if not value:
+        return None, None
+    if len(value) > 11:
+        return None, "A sender name is at most 11 characters"
+    if not SENDER_RE.match(value):
+        return None, "Use letters and digits only, like LIPATENWIFI"
+    return value, None
+
+
+def usual_sender():
+    """The sender name site alerts use (HOSTPINNACLE_SENDER_ID), shown on the
+    page as what an empty box means."""
+    return os.environ.get("HOSTPINNACLE_SENDER_ID") or None
 
 
 def _paid_packages(cur):
@@ -303,6 +329,8 @@ def list_for_editor():
             "quiet_end": general["quiet_end"].strftime("%H:%M"),
             "updated_at": utc_iso(general["updated_at"]),
             "updated_by": names.get(general["updated_by"]),
+            "sender_id": general["sender_id"],
+            "usual_sender": usual_sender(),
         },
     }
 
@@ -341,17 +369,34 @@ def save_general(quiet_enabled, quiet_start, quiet_end, user_id):
         conn.commit()
 
 
-def send_test(kind, phone, body, user_id):
-    """Sends `body` filled with the example values to one number, now, and
-    logs it as a test. Returns (ok, detail)."""
-    text = render(body, KINDS[kind]["sample"])
-    ok, response = alert_channels.send_sms(phone, text)
+def save_sender(sender_id, user_id):
+    """The sender name customer texts go out as; None = the usual one."""
     with db_cursor() as (conn, cur):
         cur.execute(
-            """INSERT INTO subscriber_messages (kind, phone, body, status, provider_response, sent_by)
-               VALUES (%s, %s, %s, %s, %s, %s)""",
+            """
+            INSERT INTO subscriber_message_general (id, sender_id, updated_by) VALUES (true, %s, %s)
+            ON CONFLICT (id) DO UPDATE SET sender_id = EXCLUDED.sender_id, updated_by = EXCLUDED.updated_by,
+                updated_at = now()
+            """,
+            (sender_id, user_id),
+        )
+        conn.commit()
+
+
+def send_test(kind, phone, body, user_id):
+    """Sends `body` filled with the example values to one number, now, from
+    the same sender name the real ones use, and logs it as a test. Returns
+    (ok, detail)."""
+    text = render(body, KINDS[kind]["sample"])
+    with db_cursor() as (conn, cur):
+        sender = _general(cur)["sender_id"]
+    ok, response = alert_channels.send_sms(phone, text, sender_id=sender)
+    with db_cursor() as (conn, cur):
+        cur.execute(
+            """INSERT INTO subscriber_messages (kind, phone, body, status, provider_response, sent_by, sender_id)
+               VALUES (%s, %s, %s, %s, %s, %s, %s)""",
             (kind, alert_channels._normalize_kenyan_phone(phone) or phone, text,
-             "test_sent" if ok else "test_failed", Json(response), user_id),
+             "test_sent" if ok else "test_failed", Json(response), user_id, sender or usual_sender()),
         )
         conn.commit()
     return ok, (None if ok else (response.get("error") or response.get("reason") or "The SMS provider refused it"))
@@ -462,6 +507,7 @@ def run_once(now=None):
             return 0
         general = _general(cur)
     quiet = general["quiet_enabled"] and in_quiet_hours(now, general["quiet_start"], general["quiet_end"])
+    sender = general["sender_id"]
     finders = {"activated": _due_activated, "ending": _due_ending, "ended": _due_ended}
     sent = 0
     for kind, setting in settings.items():
@@ -488,10 +534,10 @@ def run_once(now=None):
                     outbox.append((claim, phone, body))
             conn.commit()
         for claim, phone, body in outbox:
-            ok, response = alert_channels.send_sms(phone, body)
+            ok, response = alert_channels.send_sms(phone, body, sender_id=sender)
             with db_cursor() as (conn, cur):
-                cur.execute("UPDATE subscriber_messages SET status = %s, provider_response = %s WHERE id = %s",
-                            ("sent" if ok else "failed", Json(response), claim))
+                cur.execute("UPDATE subscriber_messages SET status = %s, provider_response = %s, sender_id = %s WHERE id = %s",
+                            ("sent" if ok else "failed", Json(response), sender or usual_sender(), claim))
                 conn.commit()
             sent += ok
     return sent

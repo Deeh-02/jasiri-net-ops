@@ -124,9 +124,9 @@ def settings(**on):
 
 
 class MinuteRun(unittest.TestCase):
-    def run_with(self, sets, due, quiet=False, bought_again=False, texted_before=False, send_ok=True):
+    def run_with(self, sets, due, quiet=False, bought_again=False, texted_before=False, send_ok=True, sender=None):
         general = {"quiet_enabled": quiet, "quiet_start": time(0, 0), "quiet_end": time(23, 59),
-                   "updated_at": None, "updated_by": None}
+                   "updated_at": None, "updated_by": None, "sender_id": sender}
         claims = []
 
         def claim(cur, kind, p, phone, body, status):
@@ -157,6 +157,12 @@ class MinuteRun(unittest.TestCase):
         self.assertIn("Full day pass", claims[0][3])
         send.assert_called_once()
         self.assertEqual(send.call_args[0][0], "254716855331")
+
+    def test_customer_texts_go_out_under_their_own_sender_name(self):
+        send = self.run_with(settings(activated={}), {"activated": [purchase()]}, sender="LIPATENWIFI")[2]
+        self.assertEqual(send.call_args.kwargs["sender_id"], "LIPATENWIFI")
+        send = self.run_with(settings(activated={}), {"activated": [purchase()]})[2]
+        self.assertIsNone(send.call_args.kwargs["sender_id"])   # the usual one
 
     def test_first_purchase_only_skips_renewals_and_known_numbers(self):
         sets = settings(activated={"frequency": "first"})
@@ -190,6 +196,36 @@ class MinuteRun(unittest.TestCase):
         with mock.patch.object(sm, "run_once", side_effect=RuntimeError("db down")), \
              self.assertLogs(sm.log.name, "ERROR"):
             sm.run_if_due()        # logged, not raised
+
+
+class SenderName(unittest.TestCase):
+    def test_clean_sender(self):
+        self.assertEqual(sm.clean_sender("  LIPATENWIFI "), ("LIPATENWIFI", None))
+        self.assertEqual(sm.clean_sender(""), (None, None))
+        self.assertEqual(sm.clean_sender(None), (None, None))
+        self.assertEqual(sm.clean_sender("Jasiri Net"), ("Jasiri Net", None))
+        self.assertIn("11", sm.clean_sender("LIPATENWIFI2")[1])
+        self.assertIsNotNone(sm.clean_sender("LIPA@WIFI")[1])
+        self.assertIsNotNone(sm.clean_sender("-LIPA")[1])
+
+    def test_send_sms_uses_the_given_sender_else_the_usual(self):
+        env = {"HOSTPINNACLE_SENDER_ID": "USUAL", "HOSTPINNACLE_USER_ID": "u", "HOSTPINNACLE_API_KEY": "k"}
+        reply = mock.MagicMock(ok=True, headers={"content-type": "application/json"})
+        reply.json.return_value = {"status": "success"}
+        with mock.patch.dict("os.environ", env), \
+             mock.patch.object(sm.alert_channels.requests, "post", return_value=reply) as post:
+            sm.alert_channels.send_sms("0712345678", "Hi", sender_id="LIPATENWIFI")
+            sm.alert_channels.send_sms("0712345678", "Hi")
+        self.assertEqual([c.kwargs["data"]["senderid"] for c in post.call_args_list], ["LIPATENWIFI", "USUAL"])
+
+    def test_route_saves_a_clean_name_and_refuses_a_bad_one(self):
+        with mock.patch.object(sm, "save_sender") as save:
+            self.assertEqual(api.put_subscriber_sender(api.SubscriberSenderUpdate(sender_id=" LIPATENWIFI "), USER)["sender_id"],
+                             "LIPATENWIFI")
+            api.put_subscriber_sender(api.SubscriberSenderUpdate(sender_id=""), USER)
+            with self.assertRaises(HTTPException):
+                api.put_subscriber_sender(api.SubscriberSenderUpdate(sender_id="TOO-LONG-NAME"), USER)
+        self.assertEqual([c.args for c in save.call_args_list], [("LIPATENWIFI", 1), (None, 1)])
 
 
 class Routes(unittest.TestCase):

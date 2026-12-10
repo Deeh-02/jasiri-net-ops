@@ -428,7 +428,8 @@ GUIDES = [
                "Tick the packages it goes to, edit the wording, and use Send test to try it on your own phone first.",
                "Switch it on. It asks first and shows about how many SMS a day that means.",
                "Overnight hours hold the reminders back at night; Pass activated always goes."],
-     "notes": ["The number is the one at the front of the customer's hotspot login, so nothing extra is collected.",
+     "notes": ["Sender name, at the top of the tab, is who customers see the texts as coming from (e.g. LIPATENWIFI); empty uses the same sender as site alerts. It must be approved on the HostPinnacle account.",
+               "The number is the one at the front of the customer's hotspot login, so nothing extra is collected.",
                "Each message goes at most once per purchase. What went out is under Reports → SMS Status → Hotspot subscribers."]},
 
     # ---- System ----

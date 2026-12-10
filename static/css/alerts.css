@@ -279,5 +279,8 @@
 .sub-package { font-size: 13.5px; }
 .sub-package .muted { font-size: 12px; }
 
+.sub-sender { margin-top: 12px; }
+.sub-sender input { width: 14em; max-width: 100%; text-transform: uppercase; letter-spacing: 0.04em; }
+.sub-sender input::placeholder { text-transform: none; letter-spacing: normal; }
 .sub-test { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
 .sub-test-phone { flex: 1 1 220px; min-width: 0; }

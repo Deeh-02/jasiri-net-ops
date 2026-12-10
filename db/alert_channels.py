@@ -48,7 +48,7 @@ def _normalize_kenyan_phone(phone):
     return None
 
 
-def send_sms(phone, message):
+def send_sms(phone, message, sender_id=None):
     """One SMS via HostPinnacle's 'quick' send method (single/comma-separated
     mobile numbers, no group setup needed — see
     https://smsportal.hostpinnacle.co.ke/docs/api/?action=send-sms-batch).
@@ -59,7 +59,10 @@ def send_sms(phone, message):
     code 216 "Invalid credentials" — the account's own docs say the header
     is sufficient by itself, it isn't. It also must be the exact lowercase
     query param name `userid`; `userId` (matching this file's other casing)
-    silently gets the same 216 rather than a clearer complaint."""
+    silently gets the same 216 rather than a clearer complaint.
+    sender_id: a sender name to use instead of HOSTPINNACLE_SENDER_ID (the
+    hotspot customer texts go out as their own, see subscriber_messages);
+    it must be one approved on the HostPinnacle account."""
     mobile = _normalize_kenyan_phone(phone)
     if not mobile:
         return False, {"error": f"not a recognizable Kenyan mobile number: {phone!r}"}
@@ -67,7 +70,7 @@ def send_sms(phone, message):
     api_key = os.environ.get("HOSTPINNACLE_API_KEY")
     user_id = os.environ.get("HOSTPINNACLE_USER_ID")
     password = os.environ.get("HOSTPINNACLE_PASSWORD")
-    sender_id = os.environ.get("HOSTPINNACLE_SENDER_ID")
+    sender_id = sender_id or os.environ.get("HOSTPINNACLE_SENDER_ID")
     if not sender_id or not user_id or not (api_key or password):
         return False, {"error": "HostPinnacle SMS is not configured (missing sender id, user id, or credentials)"}
 

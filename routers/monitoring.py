@@ -317,6 +317,10 @@ class SubscriberGeneralUpdate(BaseModel):
     quiet_end: str
 
 
+class SubscriberSenderUpdate(BaseModel):
+    sender_id: Optional[str] = None   # empty = the usual sender name
+
+
 class SubscriberTest(BaseModel):
     phone: str
     body: str
@@ -341,6 +345,15 @@ def put_subscriber_general(body: SubscriberGeneralUpdate, current_user: dict = D
         raise HTTPException(status_code=400, detail="Start and end can't be the same time")
     subscriber_messages.save_general(body.quiet_enabled, start, end, current_user["id"])
     return {"ok": True}
+
+
+@router.put("/monitoring/subscriber-messages/sender")
+def put_subscriber_sender(body: SubscriberSenderUpdate, current_user: dict = Depends(require_template_access)):
+    sender, error = subscriber_messages.clean_sender(body.sender_id)
+    if error:
+        raise HTTPException(status_code=400, detail=error)
+    subscriber_messages.save_sender(sender, current_user["id"])
+    return {"ok": True, "sender_id": sender}
 
 
 @router.put("/monitoring/subscriber-messages/{kind}")

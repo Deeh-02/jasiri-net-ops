@@ -243,6 +243,44 @@ async function resetWording(kind) {
     if (await save(kind, { quiet: true })) showMessage(`sub-msg-${kind}`, "Back to the default wording", false);
 }
 
+// ---- Sender name ----
+
+function senderHint(value) {
+    const usual = data?.general?.usual_sender;
+    const v = (value || "").trim();
+    if (v) return `Customers get these texts from ${v.toUpperCase()}.`;
+    return usual ? `Empty: they go out as ${usual}, the same as site alerts.` : "Empty: they go out under the usual sender name.";
+}
+
+function fillSender(g) {
+    const input = document.getElementById("sub-sender-id");
+    input.value = g.sender_id || "";
+    input.placeholder = "e.g. LIPATENWIFI";
+    document.getElementById("sub-sender-hint").textContent = senderHint(input.value);
+}
+
+async function saveSender() {
+    const input = document.getElementById("sub-sender-id");
+    const value = input.value.trim().toUpperCase();
+    const res = await fetch("/monitoring/subscriber-messages/sender", {
+        method: "PUT",
+        headers: authHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ sender_id: value || null }),
+    }).catch(() => null);
+    if (!res || !res.ok) {
+        const err = res ? await res.json().catch(() => ({})) : {};
+        showMessage("sub-sender-msg", err.detail || "Couldn't save", true);
+        return;
+    }
+    const body = await res.json();
+    data.general.sender_id = body.sender_id;
+    fillSender(data.general);
+    document.getElementById("sub-sender-meta").textContent = `Changed by ${getCurrentUser()?.name || "you"} just now`;
+    showMessage("sub-sender-msg", body.sender_id
+        ? `Saved. Send a test below to check ${body.sender_id} goes through.`
+        : "Saved. Back to the usual sender name.", false);
+}
+
 // ---- Overnight hours ----
 
 function syncQuiet() {
@@ -291,6 +329,7 @@ export async function loadSubscriberMessages() {
     }
     data = await res.json();
     fillQuiet(data.general);
+    fillSender(data.general);
     wrap.innerHTML = data.kinds.map(cardHtml).join("");
     data.kinds.forEach(fillCard);
 }
@@ -298,6 +337,10 @@ export async function loadSubscriberMessages() {
 export function initSubscriberMessages() {
     document.getElementById("sub-quiet-enabled").addEventListener("change", syncQuiet);
     document.getElementById("sub-quiet-save").addEventListener("click", saveQuiet);
+    document.getElementById("sub-sender-save").addEventListener("click", saveSender);
+    document.getElementById("sub-sender-id").addEventListener("input", (e) => {
+        document.getElementById("sub-sender-hint").textContent = senderHint(e.target.value);
+    });
 
     const list = document.getElementById("sub-messages-list");
     list.addEventListener("click", (e) => {

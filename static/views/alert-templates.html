@@ -45,6 +45,20 @@
                 <p>Keep the wording plain: one emoji or a special character like &mdash; halves what fits in one SMS.</p>
             </div>
 
+            <div class="template-card" id="sub-sender-card">
+                <div class="template-card-head"><h3>Sender name</h3></div>
+                <p class="template-desc">Who customers see these texts as coming from. It must be a sender name approved on the HostPinnacle account, or every message fails, so save it and then use Send test on a message below. Site alerts to staff keep their own sender.</p>
+                <div class="sub-sender">
+                    <input type="text" class="control" id="sub-sender-id" maxlength="11" autocomplete="off" spellcheck="false" aria-label="Sender name">
+                </div>
+                <p class="sub-hint" id="sub-sender-hint"></p>
+                <div class="template-meta" id="sub-sender-meta"></div>
+                <div class="template-actions">
+                    <button type="button" class="template-save-btn" id="sub-sender-save">Save</button>
+                </div>
+                <div class="form-msg" id="sub-sender-msg"></div>
+            </div>
+
             <div class="template-card" id="sub-quiet-card">
                 <div class="template-card-head"><h3>Overnight hours</h3></div>
                 <p class="template-desc">Time running out and Pass ended don't go out in these hours (Nairobi time). One that falls inside them is skipped, not sent in the morning. Pass activated always goes, since they have just paid.</p>
