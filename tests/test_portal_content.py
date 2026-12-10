@@ -105,14 +105,61 @@ class Render(unittest.TestCase):
             self.assertIn(guard, sql)
 
 
+# What the CCR2004 (RouterOS 7.24.2) printed for hotspot-new/content.json.
+REAL_ID = "**3LEEUibAIhStcBK867ECFAjSte5a49JmyBhccRi"
+
+
 class PortalFile(unittest.TestCase):
     def test_only_the_file_paths_needed(self):
         self.assertTrue(router.allowed("GET", "file"))
         self.assertTrue(router.allowed("PUT", "file"))
         self.assertTrue(router.allowed("PATCH", "file/*1F"))
         for method, path in (("DELETE", "file/*1F"), ("POST", "file/add"), ("PATCH", "file"),
-                             ("GET", "file/../system"), ("POST", "tool/fetch")):
+                             ("GET", "file/../system"), ("POST", "tool/fetch"),
+                             ("DELETE", f"file/{REAL_ID}"), ("PATCH", "file/**3LEE/../x"),
+                             ("PATCH", "file/**3LEE?name=x"), ("PATCH", "file/***3LEE"),
+                             ("PATCH", "file/3LEE"), ("PATCH", "file/**3LEE.json")):
             self.assertFalse(router.allowed(method, path), (method, path))
+
+    def test_the_real_routeros_7_24_file_id_is_allowed(self):
+        self.assertTrue(router.allowed("PATCH", f"file/{REAL_ID}"))
+        self.assertTrue(router.allowed("PATCH", f"file/{REAL_ID[1:]}"))      # single star too
+        # The PPPoE paths keep their hex-only rule.
+        self.assertFalse(router.allowed("PATCH", f"ppp/secret/{REAL_ID}"))
+        self.assertFalse(router.allowed("DELETE", f"ppp/active/{REAL_ID}"))
+
+    def test_updates_the_file_by_its_real_id(self):
+        calls = []
+
+        def call(method, path, body=None, params=None):
+            calls.append((method, path, body))
+            if method == "GET":
+                return [{".id": REAL_ID, "name": "hotspot-new/content.json"}]
+        with mock.patch.object(router, "_call", side_effect=call):
+            self.assertEqual(router.write_portal_file('{"announcement":""}'), "updated")
+        self.assertEqual(calls[1], ("PATCH", f"file/{REAL_ID}", {"contents": '{"announcement":""}'}))
+
+    def test_file_writes_touch_only_the_portal_file(self):
+        # Checked before anything is sent, so no router settings are needed.
+        for method, path, body in (("PATCH", f"file/{REAL_ID}", {"contents": "x", "name": "flash/x"}),
+                                   ("PATCH", f"file/{REAL_ID}", {}),
+                                   ("PUT", "file", {"name": "flash/autorun.rsc", "contents": "x"}),
+                                   ("PUT", "file", {"name": "hotspot-new/content.json"})):
+            with self.assertRaises(router.NotAllowed, msg=(method, body)):
+                router._call(method, path, body=body)
+
+    def test_two_files_with_the_name_is_not_guessed(self):
+        calls = []
+
+        def call(method, path, body=None, params=None):
+            calls.append(method)
+            if method == "GET":
+                return [{".id": REAL_ID, "name": "hotspot-new/content.json"},
+                        {".id": "*7", "name": "hotspot-new/content.json"}]
+        with mock.patch.object(router, "_call", side_effect=call):
+            with self.assertRaises(router.PppRouterError):
+                router.write_portal_file("{}")
+        self.assertEqual(calls, ["GET"])
 
     def test_updates_the_file_when_it_is_there(self):
         calls = []
@@ -182,6 +229,15 @@ class Push(unittest.TestCase):
         result, _ = self.run_push(router.PppRouterNotSetUp("PPP_ROUTER_URL"))
         self.assertFalse(result["ok"])
         self.assertIn("PPP_ROUTER_URL", result["detail"])
+
+    def test_our_own_refusal_names_the_method_and_path(self):
+        result, recorded = self.run_push(router.NotAllowed("PATCH file/odd-id"))
+        self.assertFalse(result["ok"])
+        self.assertIn("PATCH file/odd-id", result["detail"])
+        self.assertIn("Ops", result["detail"])
+        self.assertNotIn("ftp", result["detail"])
+        self.assertIn("10-minute", result["detail"])
+        self.assertFalse(recorded[0])
 
     def test_a_bug_still_does_not_raise(self):
         result, _ = self.run_push(KeyError("x"))

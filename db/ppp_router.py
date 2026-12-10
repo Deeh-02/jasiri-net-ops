@@ -35,6 +35,11 @@ TIMEOUT = (5, 15)                    # connect, read (seconds)
 
 # (method, path under /rest/) — nothing else is ever sent.
 _ID = r"\*[0-9A-Fa-f]+"
+# File .ids on RouterOS 7.24 aren't hex: the CCR2004 printed
+# **3LEEUibAIhStcBK867ECFAjSte5a49JmyBhccRi for hotspot-new/content.json.
+# One or two stars, then letters and digits only (no "/", "." or "?", so the
+# path can't climb out of file/).
+_FILE_ID = r"\*{1,2}[0-9A-Za-z]{1,64}"
 ALLOWED = (
     ("GET", re.compile(r"ppp/(secret|active|profile)")),
     ("PUT", re.compile(r"ppp/secret")),
@@ -42,7 +47,7 @@ ALLOWED = (
     ("DELETE", re.compile(rf"ppp/(secret|active)/{_ID}")),
     ("GET", re.compile(r"file")),
     ("PUT", re.compile(r"file")),
-    ("PATCH", re.compile(rf"file/{_ID}")),
+    ("PATCH", re.compile(rf"file/{_FILE_ID}")),
 )
 # The login page's content file (Hotspot > Portal Content). The only file Ops
 # touches.
@@ -114,6 +119,8 @@ def _session(fingerprint):
 def _call(method, path, body=None, params=None):
     if not allowed(method, path):
         raise NotAllowed(f"{method} {path}")
+    if method in ("PUT", "PATCH") and path.split("/")[0] == "file" and not _portal_file_body(method, body):
+        raise NotAllowed(f"{method} {path} with fields {sorted(body or {})}")
     base, user, password, fingerprint = _settings()
     if not base.startswith("https://"):
         raise PppRouterNotSetUp("PPP_ROUTER_URL (must start with https://)")
@@ -201,11 +208,23 @@ def _check_fields(fields):
         raise NotAllowed(f"secret fields {sorted(unknown)}")
 
 
+def _portal_file_body(method, body):
+    """A file write may only set the contents of PORTAL_FILE: PUT names it,
+    PATCH carries nothing but contents (its .id comes from looking up that
+    exact name, in write_portal_file)."""
+    body = body or {}
+    if method == "PUT":
+        return set(body) == {"name", "contents"} and body["name"] == PORTAL_FILE
+    return set(body) == {"contents"}
+
+
 def write_portal_file(contents):
     """Puts `contents` into PORTAL_FILE: rewrites it if it's there, creates
     it if not. Returns "updated" or "created"."""
     found = _call("GET", "file", params={"name": PORTAL_FILE, ".proplist": ".id,name"}) or []
     found = [f for f in found if f.get("name") == PORTAL_FILE and f.get(".id")]
+    if len(found) > 1:
+        raise PppRouterError(f"The {ROUTER_NAME} has {len(found)} files named {PORTAL_FILE}; not sure which to write.")
     if found:
         _call("PATCH", f"file/{found[0]['.id']}", body={"contents": contents})
         return "updated"

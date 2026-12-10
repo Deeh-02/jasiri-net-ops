@@ -179,6 +179,8 @@ def push(data):
     try:
         how = ppp_router.write_portal_file(data.decode("ascii"))
         ok, detail = True, "File created on the router." if how == "created" else "File updated on the router."
+    except ppp_router.NotAllowed as e:            # Ops's own allow-list, not the router
+        ok, detail = False, f"Ops refused to send it: {e} isn't on Ops's allowed list (db/ppp_router.py)."
     except ppp_router.PppRouterNotSetUp as e:
         ok, detail = False, f"Ops isn't connected to the CCR2004 ({e} not set in Render)."
     except ppp_router.PppRouterError as e:
