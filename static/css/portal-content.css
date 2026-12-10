@@ -1,0 +1,74 @@
+/* Portal Content (static/js/portal-content.js). Cards come from alerts.css
+   (.template-card). */
+
+.portal-panel { margin-top: 8px; }
+
+/* A small stand-in for the top of the login page, so the bar can be judged
+   at phone width. */
+.portal-phone-frame {
+    max-width: 360px;
+    margin: 12px 0;
+    padding: 14px 12px;
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    background: var(--surface-2, var(--bg));
+}
+.portal-preview-logo {
+    text-align: center;
+    font-family: 'Space Grotesk', sans-serif;
+    font-weight: 700;
+    font-size: 18px;
+    color: var(--text);
+    margin-bottom: 10px;
+}
+.portal-preview-bar {
+    padding: 8px 12px;
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--accent) 16%, transparent);
+    border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
+    color: var(--text);
+    font-size: 13px;
+    line-height: 1.45;
+    text-align: center;
+    overflow-wrap: anywhere;
+}
+.portal-preview-empty { text-align: center; font-size: 12px; color: var(--text-dim); }
+
+.portal-announcement { width: 100%; resize: vertical; }
+.portal-phone { width: 14em; max-width: 100%; margin-top: 12px; }
+
+.portal-row-end { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 6px; }
+.portal-count { font-size: 12px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.portal-count.over { color: var(--danger); font-weight: 600; }
+.template-card-head .portal-count { margin-left: auto; }
+
+.portal-faq { list-style: none; margin: 12px 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+.portal-faq-item {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm, 10px);
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+.portal-faq-head { display: flex; align-items: center; gap: 8px; }
+.portal-faq-head .control { flex: 1 1 auto; min-width: 0; font-weight: 600; }
+.portal-faq-number { width: 1.6em; text-align: right; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.portal-faq-tools { display: flex; gap: 4px; flex: none; }
+.portal-faq-tools .btn-secondary { padding: 4px 9px; min-width: 0; }
+.portal-faq-remove:hover { color: var(--danger); border-color: var(--danger); }
+.portal-faq-item textarea { width: 100%; resize: vertical; }
+
+.portal-save-row { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
+.portal-bytes { margin-left: auto; }
+.portal-dirty { font-size: 13px; color: var(--warn); font-weight: 600; }
+.portal-push { font-size: 13px; margin: 8px 0 0; color: var(--text-dim); }
+.portal-push.ok::before { content: "✓ "; color: var(--accent); font-weight: 700; }
+.portal-push.failed { color: var(--danger); }
+
+@media (max-width: 600px) {
+    .portal-faq-head { flex-wrap: wrap; }
+    .portal-faq-number { display: none; }
+    .portal-faq-head .control { flex-basis: 100%; }
+    .portal-faq-tools { margin-left: auto; }
+}

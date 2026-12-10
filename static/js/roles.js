@@ -120,6 +120,13 @@ const PERM_SECTIONS = [
                 toggleAction: "manage_pppoe",
                 actions: [],
             },
+            // Hotspot > Portal Content: the Lipa10WIFI login page's
+            // announcement, phone number and FAQ, seen by every customer.
+            {
+                id: "sites_edit_portal", key: "sites", label: "Edit Portal Content (Lipa10WIFI login page)",
+                toggleAction: "edit_portal",
+                actions: [],
+            },
         ]
     },
     // The Network section: Hotspot Status, Network Analysis (CCR2116 uplink,

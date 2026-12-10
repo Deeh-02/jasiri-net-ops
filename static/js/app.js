@@ -3,6 +3,7 @@ import { initHome } from "./home.js";
 import { initDashboard } from "./dashboard.js";
 import { initSites } from "./sites.js";
 import { initPppLogins } from "./ppp-logins.js";
+import { initPortalContent } from "./portal-content.js";
 import { initMovements } from "./movements.js";
 import { initStatus } from "./status.js";
 import { initSiteDetail } from "./site-detail.js";
@@ -51,6 +52,7 @@ async function boot() {
     initDashboard();
     initSites();
     initPppLogins();
+    initPortalContent();
     initMovements();
     initStatus();
     initSiteDetail();

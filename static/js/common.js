@@ -73,6 +73,8 @@ const ROUTE_PERMISSION_MAP = {
     dashboard: ["batteries", "view"],
     // Hotspot Logins (the CCR2004's PPPoE logins): passwords, so its own switch.
     "hotspot-logins": ["sites", "manage_pppoe"],
+    // Portal Content: what the Lipa10WIFI login page shows every customer.
+    "portal-content": ["sites", "edit_portal"],
     users: ["users", "view"],
     roles: ["roles", "view"],
     movements: ["movements", "view"],
@@ -483,7 +485,7 @@ function parseRoute(hash) {
 // opens it so the current page is always visible.
 const NAV_GROUP_ROUTES = {
     ops: ["home", "dashboard"],
-    hotspot: ["status", "hotspot-logins", "trends", "areas", "site-detail", "manage-sites", "packages"],
+    hotspot: ["status", "hotspot-logins", "portal-content", "trends", "areas", "site-detail", "manage-sites", "packages"],
     network: ["network", "olt", "network-health"],
     system: ["users", "roles"],
     inventory: ["inventory", "stock", "inventory-log", "inventory-manage"],
@@ -842,7 +844,7 @@ function renderCmdkResults(query) {
 // ---- Fragment loader: fetches every view's HTML and injects it into its
 // mount point. Loaded eagerly, all at once, at startup — the app is small
 // enough that lazy-per-nav loading isn't worth the added state-tracking. ----
-const VIEW_NAMES = ["home", "dashboard", "hotspot-logins", "movements", "status", "site-detail", "trends", "areas", "manage-sites", "packages", "notifications", "alert-templates", "customers", "broadcast", "users", "roles", "settings", "inventory", "stock", "inventory-log", "issue-materials", "return-materials", "inventory-reports", "sms-status", "revenue", "revenue-overview", "inventory-manage", "network", "olt", "network-health", "activity-overview", "activity-reports", "activity-submit", "activity-manage", "finance-overview", "finance-income", "finance-expenses", "finance-performance", "finance-assets"];
+const VIEW_NAMES = ["home", "dashboard", "hotspot-logins", "portal-content", "movements", "status", "site-detail", "trends", "areas", "manage-sites", "packages", "notifications", "alert-templates", "customers", "broadcast", "users", "roles", "settings", "inventory", "stock", "inventory-log", "issue-materials", "return-materials", "inventory-reports", "sms-status", "revenue", "revenue-overview", "inventory-manage", "network", "olt", "network-health", "activity-overview", "activity-reports", "activity-submit", "activity-manage", "finance-overview", "finance-income", "finance-expenses", "finance-performance", "finance-assets"];
 
 export async function loadViewFragments() {
     await Promise.all(VIEW_NAMES.map(async (name) => {

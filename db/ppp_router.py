@@ -1,11 +1,13 @@
 """The CCR2004's PPPoE logins, through RouterOS's REST API (Hotspot Logins >
-PPPoE logins; owner's call 2026-12-04, leaving FreeISPRadius).
+PPPoE logins; owner's call 2026-12-04, leaving FreeISPRadius), and the one
+file the Lipa10WIFI login page reads from Ops (Hotspot > Portal Content).
 
-PPPoE ONLY. RouterOS can't limit a login to /ppp (a write login can change
-anything on the router), so this module is the limit: every call goes
-through _call(), which refuses any method and path not in ALLOWED. Secrets
-are read, created, edited and deleted; active sessions are read and
-disconnected; profiles are only read.
+PPPoE and that one file ONLY. RouterOS can't limit a login to /ppp (a write
+login can change anything on the router), so this module is the limit: every
+call goes through _call(), which refuses any method and path not in ALLOWED.
+Secrets are read, created, edited and deleted; active sessions are read and
+disconnected; profiles are only read. In /file, only PORTAL_FILE is ever
+looked up, created or rewritten (write_portal_file checks the name).
 
 Settings (Render environment, never in the repo):
   PPP_ROUTER_URL           e.g. https://102.204.196.154:18443 (the CCR2116's
@@ -38,7 +40,13 @@ ALLOWED = (
     ("PUT", re.compile(r"ppp/secret")),
     ("PATCH", re.compile(rf"ppp/secret/{_ID}")),
     ("DELETE", re.compile(rf"ppp/(secret|active)/{_ID}")),
+    ("GET", re.compile(r"file")),
+    ("PUT", re.compile(r"file")),
+    ("PATCH", re.compile(rf"file/{_ID}")),
 )
+# The login page's content file (Hotspot > Portal Content). The only file Ops
+# touches.
+PORTAL_FILE = "hotspot-new/content.json"
 # The secret fields Ops may set. Anything else (routes, local-address, ...)
 # stays as it is on the router.
 SETTABLE = {"name", "password", "profile", "service", "disabled", "comment"}
@@ -191,3 +199,15 @@ def _check_fields(fields):
     unknown = set(fields) - SETTABLE
     if unknown:
         raise NotAllowed(f"secret fields {sorted(unknown)}")
+
+
+def write_portal_file(contents):
+    """Puts `contents` into PORTAL_FILE: rewrites it if it's there, creates
+    it if not. Returns "updated" or "created"."""
+    found = _call("GET", "file", params={"name": PORTAL_FILE, ".proplist": ".id,name"}) or []
+    found = [f for f in found if f.get("name") == PORTAL_FILE and f.get(".id")]
+    if found:
+        _call("PATCH", f"file/{found[0]['.id']}", body={"contents": contents})
+        return "updated"
+    _call("PUT", "file", body={"name": PORTAL_FILE, "contents": contents})
+    return "created"
