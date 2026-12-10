@@ -85,6 +85,22 @@ class Render(unittest.TestCase):
         with open("migrations/0053_portal_content.sql", encoding="utf-8") as f:
             self.assertIn(ANNOUNCEMENT, f.read())
 
+    def test_the_starting_values_pass_the_pages_rules_and_fit_the_router(self):
+        with open("migrations/0054_portal_content_starting_values.sql", encoding="utf-8") as f:
+            sql = f.read()
+        faq = json.loads(sql.split("$faq$")[1])
+        announcement = sql.split("$ann$")[1]
+        self.assertEqual([item["q"] for item in faq], [
+            "What is your contact number and how can I reach you?", "Why is the WiFi on my side slow?",
+            "My internet stopped working. What should I do?"])
+        self.assertEqual(announcement, ANNOUNCEMENT)
+        content = portal.clean("0769 606 070", announcement, faq)
+        self.assertEqual(content["faq"], faq)          # nothing is changed by the tidying
+        self.assertLess(len(portal.render(content)), portal.MAX_BYTES)
+        # Never overwrites a save from Ops.
+        for guard in ("updated_by IS NULL", "phone IS NULL", "faq = '[]'::jsonb"):
+            self.assertIn(guard, sql)
+
 
 class PortalFile(unittest.TestCase):
     def test_only_the_file_paths_needed(self):
