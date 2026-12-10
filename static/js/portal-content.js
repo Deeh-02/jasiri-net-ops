@@ -1,4 +1,4 @@
-import { can, authHeaders, showMessage, showView, registerRoute, timeAgo } from "./common.js";
+import { can, authHeaders, showMessage, showView, registerRoute } from "./common.js";
 
 // Portal Content (#/portal-content): the Lipa10WIFI login page's announcement
 // bar, phone number and FAQ (routers/portal.py, db/portal_content.py), with a
@@ -133,8 +133,10 @@ function refresh() {
     faqCount.classList.toggle("over", content.faq.length > limits.faq);
     $("portal-faq-add").disabled = state.faq.length >= limits.faq;
 
+    // The size only matters near the router's 4 KB limit.
     const bytes = fileBytes(content);
     const size = $("portal-bytes");
+    size.hidden = bytes < limits.bytes * 0.75;
     size.textContent = `${(bytes / 1000).toFixed(1)} of ${(limits.bytes / 1000).toFixed(0)} KB used`;
     size.classList.toggle("over", bytes > limits.bytes);
 
@@ -147,21 +149,23 @@ function hint(id, text, bad = false) {
     el.classList.toggle("bad", !!(text && bad));
 }
 
+// One line: when it was saved, by whom, and whether the router has it. The
+// details only when sending failed.
 function drawStatus(data) {
-    $("portal-meta").textContent = data.updated_by
-        ? `Last saved by ${data.updated_by}, ${nairobiText(data.updated_at)} (${timeAgo(data.updated_at)}).`
-        : "";
-    const push = data.push;
     const line = $("portal-push");
     line.className = "portal-push";
-    if (!push) {
-        line.textContent = data.router_connected
-            ? "Not sent to the router from here yet. The router's 10-minute check still picks up what's saved."
-            : "Ops isn't connected to the CCR2004, so saves reach the page through the router's 10-minute check only.";
-        return;
+    if (!data.updated_at) { line.textContent = ""; return; }
+    const saved = `Saved ${nairobiText(data.updated_at)}${data.updated_by ? ` by ${data.updated_by}` : ""}`;
+    const push = data.push;
+    if (push && push.ok) {
+        line.classList.add("ok");
+        line.textContent = `${saved}. On the router.`;
+    } else if (push) {
+        line.classList.add("failed");
+        line.textContent = `${saved}. Not sent to the router: ${push.detail || "unknown error."}`;
+    } else {
+        line.textContent = `${saved}. The router picks it up within 10 minutes.`;
     }
-    line.classList.add(push.ok ? "ok" : "failed");
-    line.textContent = `Last sent to the router: ${nairobiText(push.at)}. ${push.ok ? "OK. " : "Failed. "}${push.detail || ""}`;
 }
 
 function fill(data) {
@@ -221,8 +225,7 @@ async function save() {
             body: JSON.stringify({ phone: content.phone || null, announcement: content.announcement, faq: content.faq }),
         });
         fill(data);
-        if (data.pushed && data.pushed.ok) showMessage("portal-msg", "Saved and sent to the router. The login page shows it now.", false);
-        else showMessage("portal-msg", "Saved. Sending to the router didn't work (below), so the page gets it at the router's next 10-minute check.", true);
+        showMessage("portal-msg", "", false);   // the status line says how it went
     } catch (err) {
         showMessage("portal-msg", err.message, true);
     } finally {

@@ -59,7 +59,7 @@
 .portal-bytes { margin-left: auto; }
 .portal-dirty { font-size: 13px; color: var(--warn); font-weight: 600; }
 .portal-push { font-size: 13px; margin: 8px 0 0; color: var(--text-dim); }
-.portal-push.ok::before { content: "✓ "; color: var(--accent); font-weight: 700; }
+.portal-push.ok::before { content: "\2713  "; color: var(--accent); font-weight: 700; }
 .portal-push.failed { color: var(--danger); }
 
 @media (max-width: 600px) {
