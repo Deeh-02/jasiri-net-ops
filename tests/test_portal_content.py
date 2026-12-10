@@ -29,9 +29,12 @@ class Clean(unittest.TestCase):
         self.assertEqual(portal.clean("  ", "", []), {"phone": None, "announcement": "", "faq": []})
 
     def test_phone_numbers(self):
-        for good in ("0769 606 070", "0716419020", "0110 123 456", "+254 769 606 070", "+254769606070"):
+        # The page's rule: keep digits and "+", then ^(\+?254|0)\d{9}$, at most 20 characters.
+        for good in ("0769 606 070", "0716419020", "0110 123 456", "+254 769 606 070", "+254769606070",
+                     "254769606070", "0769-606-070"):
             self.assertEqual(portal.clean(good, "", [])["phone"], good)
-        for bad in ("0869 606 070", "12345", "0769 606 07", "call me", "+255 769 606 070", "0769 606 070 ext 2"):
+        for bad in ("0769 606", "12345", "0769 606 07", "call me", "+255 769 606 070", "0769 606 070 ext 2",
+                    "+254 (0) 769 606 070", "0769  606  070  call  now"):
             with self.assertRaises(portal.ContentError, msg=bad):
                 portal.clean(bad, "", [])
 

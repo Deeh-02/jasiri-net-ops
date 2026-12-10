@@ -33,7 +33,9 @@ MAX_FAQ = 30
 # file's contents only up to 4 KB. A little room is left under that.
 MAX_BYTES = 4000
 
-PHONE_RE = re.compile(r"^(?:0[17]\d{8}|\+254[17]\d{8})$")
+# The login page's own phone rule (plans_sync.js applyPhone, mirrored in
+# static/js/portal-preview.js): keep only digits and "+", then this.
+PHONE_RE = re.compile(r"^(\+?254|0)\d{9}$")
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 
 
@@ -62,8 +64,9 @@ def clean(phone, announcement, faq):
     if phone is not None:
         if len(phone) > MAX_PHONE:
             raise ContentError(f"The phone number is at most {MAX_PHONE} characters.")
-        if not PHONE_RE.match(phone.replace(" ", "")):
-            raise ContentError("The phone number must be a Kenyan number like 0769 606 070 or +254 769 606 070.")
+        if not PHONE_RE.match(re.sub(r"[^\d+]", "", phone)):
+            raise ContentError("The phone number must be a Kenyan number like 0769 606 070, 0110 123 456 or "
+                               "+254 769 606 070.")
 
     announcement = _one_line(announcement)
     if js_length(announcement) > MAX_ANNOUNCEMENT:

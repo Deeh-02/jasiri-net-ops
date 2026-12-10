@@ -1,11 +1,36 @@
 import { can, authHeaders, showMessage, showView, registerRoute, timeAgo } from "./common.js";
 
 // Portal Content (#/portal-content): the Lipa10WIFI login page's announcement
-// bar, phone number and FAQ (routers/portal.py, db/portal_content.py). The
-// server checks everything again and has the last word; the counts here are
-// so nobody types 400 characters before finding out.
+// bar, phone number and FAQ (routers/portal.py, db/portal_content.py), with a
+// live phone preview beside the form. The preview is portal-preview.js, used
+// as delivered (never edited; it's regenerated when the login page changes;
+// docs/Claude Code brief - portal live preview.md). Its update() applies the
+// page's own rules and gives the counter, the Shown/Hidden badge and the
+// hints. The server checks everything again and has the last word.
 
-const state = { saved: null, faq: [], limits: { announcement: 300, phone: 20, faq: 30, bytes: 4000 }, loading: false, saving: false };
+const state = {
+    saved: null, faq: [], limits: { announcement: 300, phone: 20, faq: 30, bytes: 4000 },
+    loading: false, saving: false, preview: null,
+};
+const PREVIEW_SRC = "/static/js/portal-preview.js";
+let previewScript = null;
+
+// View fragments are inserted as HTML, where a <script> wouldn't run, so the
+// preview's <script src> is added here, once, the first time the page opens.
+function loadPreviewScript() {
+    if (window.PortalPreview) return Promise.resolve(window.PortalPreview);
+    if (!previewScript) {
+        previewScript = new Promise((resolve, reject) => {
+            const script = document.createElement("script");
+            script.src = PREVIEW_SRC;
+            script.charset = "utf-8";          // its emoji and the © in its footer
+            script.onload = () => (window.PortalPreview ? resolve(window.PortalPreview) : reject(new Error("no PortalPreview")));
+            script.onerror = () => reject(new Error("couldn't load the preview"));
+            document.head.appendChild(script);
+        }).catch(err => { previewScript = null; throw err; });
+    }
+    return previewScript;
+}
 
 function $(id) { return document.getElementById(id); }
 
@@ -76,18 +101,32 @@ function drawFaq() {
     refresh();
 }
 
+// What the form holds right now, untidied: the preview applies the page's
+// own trimming and rules to it.
+function typed() {
+    return { phone: $("portal-phone").value, announcement: $("portal-announcement").value, faq: state.faq.map(item => ({ q: item.q, a: item.a })) };
+}
+
+// Called on every input: redraws the phone and the counter, badge and hints
+// from its answer (the same as PortalPreview.check).
 function refresh() {
     const content = current();
     const limits = state.limits;
 
-    const bar = $("portal-preview-bar");
-    bar.textContent = content.announcement;
-    bar.hidden = !content.announcement;
-    $("portal-preview-empty").hidden = !!content.announcement;
-    const length = content.announcement.length;          // the page counts the same way (an emoji is 2)
+    let result = null;
+    if (state.preview) result = state.preview.update(typed());
+    else if (window.PortalPreview) result = window.PortalPreview.check(typed());
+    const note = result ? result.announcement
+        : { length: content.announcement.length, max: limits.announcement, shown: !!content.announcement, msg: "" };
     const count = $("portal-announcement-count");
-    count.textContent = `${length} / ${limits.announcement}`;
-    count.classList.toggle("over", length > limits.announcement);
+    count.textContent = `${note.length} / ${note.max}`;
+    count.classList.toggle("over", note.length > note.max);
+    const badge = $("portal-announcement-badge");
+    badge.textContent = note.shown ? "Shown" : "Hidden";
+    badge.className = "portal-badge " + (note.shown ? "shown" : "hidden");
+    hint("portal-announcement-hint", note.msg);
+    hint("portal-phone-hint", result ? result.phone.msg : "", result && !result.phone.ok);
+    hint("portal-faq-hint", result ? result.faq.msg : "", result && !result.faq.ok);
 
     const faqCount = $("portal-faq-count");
     faqCount.textContent = `${content.faq.length} / ${limits.faq}`;
@@ -100,6 +139,12 @@ function refresh() {
     size.classList.toggle("over", bytes > limits.bytes);
 
     $("portal-dirty").hidden = sameAsSaved(content);
+}
+
+function hint(id, text, bad = false) {
+    const el = $(id);
+    el.textContent = text || "";
+    el.classList.toggle("bad", !!(text && bad));
 }
 
 function drawStatus(data) {
@@ -127,6 +172,26 @@ function fill(data) {
     $("portal-announcement").value = state.saved.announcement;
     drawFaq();
     drawStatus(data);
+    showPreview();
+}
+
+async function showPreview() {
+    try {
+        const preview = await loadPreviewScript();
+        if (!state.preview) {
+            state.preview = preview.mount($("portal-preview"), { width: 390, content: typed() });
+        }
+        $("portal-preview-msg").textContent = "";
+        refresh();
+    } catch (err) {
+        $("portal-preview-msg").textContent = "The preview couldn't load. Refresh the page to try again; saving still works.";
+    }
+}
+
+function setPreviewWidth(button) {
+    if (!state.preview) return;
+    state.preview.setWidth(Number(button.dataset.width));
+    document.querySelectorAll(".portal-widths [data-width]").forEach(b => b.setAttribute("aria-pressed", String(b === button)));
 }
 
 // ---- Loading and saving ----
@@ -220,4 +285,8 @@ export function initPortalContent() {
     $("portal-faq").addEventListener("click", onFaqClick);
     $("portal-faq-add").addEventListener("click", addQuestion);
     $("portal-save").addEventListener("click", save);
+    document.querySelector(".portal-widths").addEventListener("click", e => {
+        const button = e.target.closest("[data-width]");
+        if (button) setPreviewWidth(button);
+    });
 }

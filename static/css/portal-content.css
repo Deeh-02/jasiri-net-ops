@@ -1,38 +1,34 @@
 /* Portal Content (static/js/portal-content.js). Cards come from alerts.css
    (.template-card). */
 
-.portal-panel { margin-top: 8px; }
+/* Form on the left, the phone on the right; the phone goes under the form
+   when there isn't room for both. */
+.portal-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 760px) minmax(0, 430px);
+    gap: 24px;
+    align-items: start;
+    margin-top: 8px;
+}
+.portal-form .template-card { max-width: none; }
+.portal-side { position: sticky; top: 16px; }
+.portal-side-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.portal-side-head h3 { font-family: 'Space Grotesk', sans-serif; font-size: 16px; margin: 0; color: var(--text); }
+.portal-widths { display: flex; gap: 4px; }
+.portal-widths .btn-secondary { padding: 5px 10px; font-size: 13px; }
+.portal-widths [aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+@media (max-width: 1240px) {
+    .portal-layout { grid-template-columns: minmax(0, 1fr); }
+    .portal-form { max-width: 760px; }
+    .portal-side { position: static; max-width: 430px; }
+}
 
-/* A small stand-in for the top of the login page, so the bar can be judged
-   at phone width. */
-.portal-phone-frame {
-    max-width: 360px;
-    margin: 12px 0;
-    padding: 14px 12px;
-    border: 1px solid var(--border);
-    border-radius: 14px;
-    background: var(--surface-2, var(--bg));
-}
-.portal-preview-logo {
-    text-align: center;
-    font-family: 'Space Grotesk', sans-serif;
-    font-weight: 700;
-    font-size: 18px;
-    color: var(--text);
-    margin-bottom: 10px;
-}
-.portal-preview-bar {
-    padding: 8px 12px;
-    border-radius: 8px;
-    background: color-mix(in srgb, var(--accent) 16%, transparent);
-    border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
-    color: var(--text);
-    font-size: 13px;
-    line-height: 1.45;
-    text-align: center;
-    overflow-wrap: anywhere;
-}
-.portal-preview-empty { text-align: center; font-size: 12px; color: var(--text-dim); }
+.portal-badge { margin-left: auto; font-size: 12px; font-weight: 600; padding: 2px 10px; border-radius: 999px; border: 1px solid var(--border); }
+.portal-badge.shown { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 50%, transparent); }
+.portal-badge.hidden { color: var(--text-dim); }
+.portal-hint { font-size: 13px; color: var(--text-dim); margin: 6px 0 0; }
+.portal-hint:empty { display: none; }
+.portal-hint.bad { color: var(--warn); }
 
 .portal-announcement { width: 100%; resize: vertical; }
 .portal-phone { width: 14em; max-width: 100%; margin-top: 12px; }

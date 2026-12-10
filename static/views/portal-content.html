@@ -1,55 +1,72 @@
     <section class="view" id="view-portal-content" hidden>
         <!-- What the Lipa10WIFI login page shows: announcement bar, phone
-             number and FAQ (static/js/portal-content.js). Served to the
-             router as /portal/content.json. Needs Roles > Sites > Edit Portal
-             Content. -->
+             number and FAQ (static/js/portal-content.js), with a live phone
+             preview (static/js/portal-preview.js, loaded when the page first
+             opens; see docs/Claude Code brief - portal live preview.md).
+             Served to the router as /portal/content.json. Needs Roles > Sites >
+             Edit Portal Content. -->
         <div class="page-header-row">
             <h1 class="page-title">Portal <span>Content</span></h1>
         </div>
         <p class="page-subtitle">What the Lipa10WIFI login page shows customers. Saving sends it to the router straight away; the router also checks for changes every 10 minutes. The plans come from the billing system, not from here.</p>
 
-        <div class="portal-panel" id="portal-panel">
-            <div class="template-card">
-                <div class="template-card-head"><h3>Announcement</h3></div>
-                <p class="template-desc">The bar under the logo. Type a message to show it (a new look, maintenance, a promotion); clear it to hide the bar.</p>
-                <div class="portal-phone-frame" aria-hidden="true">
-                    <div class="portal-preview-logo">Lipa10WIFI</div>
-                    <div class="portal-preview-bar" id="portal-preview-bar"></div>
-                    <div class="portal-preview-empty" id="portal-preview-empty">No bar: the page shows no announcement.</div>
+        <div class="portal-layout" id="portal-panel">
+            <div class="portal-form">
+                <div class="template-card">
+                    <div class="template-card-head">
+                        <h3>Announcement</h3>
+                        <span class="portal-badge" id="portal-announcement-badge"></span>
+                    </div>
+                    <p class="template-desc">The bar under the logo. Type a message to show it (a new look, maintenance, a promotion); clear it to hide the bar.</p>
+                    <textarea class="control portal-announcement" id="portal-announcement" rows="3" aria-label="Announcement" aria-describedby="portal-announcement-hint"></textarea>
+                    <div class="portal-row-end">
+                        <button type="button" class="ppp-link" id="portal-announcement-clear">Clear (hide the bar)</button>
+                        <span class="portal-count" id="portal-announcement-count"></span>
+                    </div>
+                    <p class="portal-hint" id="portal-announcement-hint"></p>
                 </div>
-                <textarea class="control portal-announcement" id="portal-announcement" rows="3" aria-label="Announcement"></textarea>
-                <div class="portal-row-end">
-                    <button type="button" class="ppp-link" id="portal-announcement-clear">Clear (hide the bar)</button>
-                    <span class="portal-count" id="portal-announcement-count"></span>
+
+                <div class="template-card">
+                    <div class="template-card-head"><h3>Phone number</h3></div>
+                    <p class="template-desc">On the call button in the header and in the help bar. Shown exactly as typed.</p>
+                    <input type="tel" class="control portal-phone" id="portal-phone" maxlength="20" placeholder="e.g. 0769 606 070" autocomplete="off" aria-label="Phone number" aria-describedby="portal-phone-hint">
+                    <p class="portal-hint" id="portal-phone-hint"></p>
+                </div>
+
+                <div class="template-card">
+                    <div class="template-card-head">
+                        <h3>Questions &amp; answers</h3>
+                        <span class="portal-count" id="portal-faq-count"></span>
+                    </div>
+                    <p class="template-desc">Shown in this order. Plain text: a new line in an answer starts a new line on the page.</p>
+                    <ol class="portal-faq" id="portal-faq"></ol>
+                    <button type="button" class="btn-secondary" id="portal-faq-add">+ Add question</button>
+                    <p class="portal-hint" id="portal-faq-hint"></p>
+                </div>
+
+                <div class="template-card portal-save-card">
+                    <div class="portal-save-row">
+                        <button type="button" class="btn-primary" id="portal-save">Save and send to the router</button>
+                        <span class="portal-dirty" id="portal-dirty" hidden>Unsaved changes</span>
+                        <span class="portal-count portal-bytes" id="portal-bytes"></span>
+                    </div>
+                    <div class="form-msg" id="portal-msg"></div>
+                    <div class="template-meta" id="portal-meta"></div>
+                    <p class="portal-push" id="portal-push"></p>
+                    <p class="template-meta">The router reads <a href="/portal/content.json" target="_blank" rel="noopener">/portal/content.json</a>.</p>
                 </div>
             </div>
 
-            <div class="template-card">
-                <div class="template-card-head"><h3>Phone number</h3></div>
-                <p class="template-desc">On the call button in the header and in the help bar. Shown exactly as typed. Leave it empty to keep the number built into the page.</p>
-                <input type="tel" class="control portal-phone" id="portal-phone" maxlength="20" placeholder="e.g. 0769 606 070" autocomplete="off" aria-label="Phone number">
-            </div>
-
-            <div class="template-card">
-                <div class="template-card-head">
-                    <h3>Questions &amp; answers</h3>
-                    <span class="portal-count" id="portal-faq-count"></span>
+            <aside class="portal-side" aria-label="Live preview of the login page">
+                <div class="portal-side-head">
+                    <h3>Live preview</h3>
+                    <div class="portal-widths" role="group" aria-label="Phone size">
+                        <button type="button" class="btn-secondary" data-width="360" aria-pressed="false">Small phone</button>
+                        <button type="button" class="btn-secondary" data-width="390" aria-pressed="true">Phone</button>
+                    </div>
                 </div>
-                <p class="template-desc">Shown in this order. Plain text: a new line in an answer starts a new line on the page. With no questions here, the page keeps its built-in ones.</p>
-                <ol class="portal-faq" id="portal-faq"></ol>
-                <button type="button" class="btn-secondary" id="portal-faq-add">+ Add question</button>
-            </div>
-
-            <div class="template-card portal-save-card">
-                <div class="portal-save-row">
-                    <button type="button" class="btn-primary" id="portal-save">Save and send to the router</button>
-                    <span class="portal-dirty" id="portal-dirty" hidden>Unsaved changes</span>
-                    <span class="portal-count portal-bytes" id="portal-bytes"></span>
-                </div>
-                <div class="form-msg" id="portal-msg"></div>
-                <div class="template-meta" id="portal-meta"></div>
-                <p class="portal-push" id="portal-push"></p>
-                <p class="template-meta">The router reads <a href="/portal/content.json" target="_blank" rel="noopener">/portal/content.json</a>.</p>
-            </div>
+                <div id="portal-preview"></div>
+                <p class="portal-hint" id="portal-preview-msg"></p>
+            </aside>
         </div>
     </section>
