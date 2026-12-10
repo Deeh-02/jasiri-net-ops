@@ -22,7 +22,15 @@ don't copy the example's styling.
    - `announcement.length` / `.max` (300) → the counter. It counts the way the login page does (an emoji can count as 2).
    - `announcement.shown` → a "Shown / Hidden" badge. Empty text = bar hidden.
    - `phone.msg`, `faq.msg`, `announcement.msg` → hints under each field (empty string = nothing to say).
-5. Optional: a "Small phone / Phone" toggle calls `pv.setWidth(360)` / `pv.setWidth(390)`.
+5. A size toggle with **two icon buttons, no words**: phone → `pv.setWidth(390)` (default), laptop →
+   `pv.setWidth(1280)`. Give each a `title` and `aria-label` ("Phone" / "Laptop") and set `aria-pressed`.
+   The laptop is shrunk to fit whatever width the preview box has (it never overflows), so the box can
+   stay in the side column. Icons (they use `currentColor`, so they follow the button's text colour in
+   light and dark mode):
+   ```html
+   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><path d="M11 18.5h2"/></svg>
+   <svg width="20" height="18" viewBox="0 0 26 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4.5" y="4.5" width="17" height="12" rx="1.5"/><path d="M2 19.5h22"/></svg>
+   ```
 
 ## Must stay true
 - The preview applies the same rules as the page's `plans_sync.js`, and the server must validate with the

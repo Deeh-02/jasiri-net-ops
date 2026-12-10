@@ -7,11 +7,12 @@
  * here is what customers will see.
  *
  * No dependencies. Fonts and logo are embedded. Styles live in a shadow root, so Ops CSS
- * and preview CSS cannot affect each other.
+ * and preview CSS cannot affect each other. A device wider than the space it's given
+ * (a tablet in a side column) is shrunk to fit, so it never overflows the Ops layout.
  *
  *   var pv = PortalPreview.mount(document.getElementById('preview'), { width: 390 });
  *   pv.update({ phone: "0769 606 070", announcement: "...", faq: [{q:"...", a:"..."}] });
- *   pv.setWidth(360);                    // 360 = small Android, 390 = typical phone
+ *   pv.setWidth(768);                    // 390 = phone, 768 = tablet, 1280 = laptop
  *   PortalPreview.check(content)         // same checks as the page -> messages for the form
  */
 (function (root) {
@@ -40,7 +41,7 @@
   ];
   var NOTE_MAX = 300, FAQ_MAX = 30, PHONE_MAX = 20;
 
-  var CSS = ":host{display:block}\n*,:before,:after{box-sizing:border-box}\n.frame{width:410px;max-width:100%;margin:0 auto;padding:10px;border-radius:34px;background:#0f1430;box-shadow:0 10px 30px -12px rgba(7,13,67,.45)}\n.scr{height:680px;overflow-y:auto;overflow-x:hidden;border-radius:24px;background:#fff;color:#141936;\n  font:15px/1.5 \"LW Urbanist\",-apple-system,BlinkMacSystemFont,\"Segoe UI\",Roboto,Arial,sans-serif;-webkit-font-smoothing:antialiased}\n.scr::-webkit-scrollbar{width:0}\nh1,h2,p{margin:0}\nimg{display:block;max-width:100%;height:auto}\n.w{padding:0 14px}\n.hd{background:#fff;border-bottom:1px solid #e8eaf2}\n.hd .w{display:flex;align-items:center;justify-content:space-between;padding:12px 12px 12px 4px}\n.hd nav{margin-left:16px;white-space:nowrap}\n.hd img{height:90px;width:auto}\n.sm .hd img{height:74px}\n.hd nav a{display:inline-block;vertical-align:middle;margin-left:6px;font-weight:700;font-size:13px;cursor:default}\n.hd .paid{color:#4c6ef5;padding:6px 12px;border-radius:99px;border:1px solid #d9ddf3;background:#fff}\n.hd .call{width:34px;height:34px;border-radius:50%;background:#070d43;color:#fff;text-align:center;line-height:34px;font-size:16px}\n.note{color:#1f2a7a;font-size:16.5px;font-weight:700;line-height:1.4;padding:13px 0;border-bottom:1px solid #eef0f6;overflow-wrap:anywhere}\n.ttl{font-size:19px;font-weight:700;margin:16px 0 2px}\n.sub{color:#6b7090;font-size:13px}\n.tabs{overflow:hidden;white-space:nowrap;margin:12px 0}\n.pkg-tab-btn{display:inline-block;border:1px solid #e1e4f0;background:#fff;color:#5b6285;border-radius:99px;padding:6px 12px;margin-right:5px;font-size:12.5px;font-weight:700}\n.pkg-tab-btn.on{background:#4c6ef5;border-color:#4c6ef5;color:#fff}\n.grid{display:grid;grid-template-columns:1fr;grid-gap:12px}\n.t{position:relative;background:#fff;border:1px solid #e9ebf3;border-radius:16px;padding:14px 16px;box-shadow:0 4px 14px -8px rgba(7,13,67,.18)}\n.t.pop{border-color:#f5900b;box-shadow:0 0 0 1px #f5900b,0 4px 14px -8px rgba(7,13,67,.18)}\n.t.pop .top{padding-right:96px}\n.t .top{padding-bottom:12px;border-bottom:1px solid #eef0f6}\n.t .tag{background:#fff1e3;color:#e46f0a;font-size:12px;font-weight:700;padding:4px 10px;border-radius:8px}\n.t .hot{position:absolute;top:-1px;right:-1px;background:#f5900b;color:#fff;font-size:10.5px;font-weight:700;letter-spacing:.02em;padding:3px 11px;border-radius:0 16px 0 12px;line-height:1.4}\n.t .bot{display:flex;align-items:center;justify-content:space-between;padding-top:12px}\n.t .pr{font-size:26px;font-weight:700;line-height:1.15}\n.t .du{color:#6b7090;font-size:12.5px}\n.t .buy{background:#4c6ef5;color:#fff;font-weight:700;font-size:13.5px;padding:9px 18px;border-radius:10px;white-space:nowrap}\n.smp{color:#9aa0bd;font-size:11px;text-align:center;margin-top:8px}\n.sec{margin-top:18px}\n.acc{display:block;background:#fff;border:1px solid #e9ebf3;border-radius:14px;margin-bottom:8px;box-shadow:0 4px 14px -10px rgba(7,13,67,.18)}\n.acc>summary{padding:12px 14px;font-size:14.5px;font-weight:700;cursor:pointer;list-style:none}\n.acc>summary::-webkit-details-marker{display:none}\n.acc>summary:after{content:\"+\";float:right;color:#4c6ef5;font-weight:700}\n.acc[open]>summary:after{content:\"\\2013\"}\n.acc .bd{padding:0 14px 14px}\n.help{background:#070d43;color:#fff;border-radius:12px;padding:12px 14px;font-size:13px}\n.help a{float:right;font-weight:700;font-size:16px}\n.ft{text-align:center;color:#8a8fab;font-size:12px;padding:16px 0 24px}";
+  var CSS = ":host{display:block}\n*,:before,:after{box-sizing:border-box}\n.fit{margin:0 auto;overflow:hidden}\n.frame{width:410px;padding:10px;border-radius:34px;background:#0f1430;box-shadow:0 10px 30px -12px rgba(7,13,67,.45);transform-origin:0 0}\n.frame.tab{padding:18px;border-radius:30px}\n.frame.lap{padding:14px;border-radius:16px 16px 6px 6px;border-bottom:18px solid #c9cedf}\n.frame.lap .scr{border-radius:4px}\n.lap .w{max-width:880px}\n.lap .grid{grid-template-columns:1fr 1fr}\n.scr{height:680px;overflow-y:auto;overflow-x:hidden;border-radius:24px;background:#fff;color:#141936;\n  font:15px/1.5 \"LW Urbanist\",-apple-system,BlinkMacSystemFont,\"Segoe UI\",Roboto,Arial,sans-serif;-webkit-font-smoothing:antialiased}\n.scr::-webkit-scrollbar{width:0}\nh1,h2,p{margin:0}\nimg{display:block;max-width:100%;height:auto}\n.w{max-width:560px;margin:0 auto;padding:0 14px}\n.hd{background:#fff;border-bottom:1px solid #e8eaf2}\n.hd .w{display:flex;align-items:center;justify-content:space-between;padding:12px 12px 12px 4px}\n.hd nav{margin-left:16px;white-space:nowrap}\n.hd img{height:90px;width:auto}\n.sm .hd img{height:74px}\n.hd nav a{display:inline-block;vertical-align:middle;margin-left:6px;font-weight:700;font-size:13px;cursor:default}\n.hd .paid{color:#4c6ef5;padding:6px 12px;border-radius:99px;border:1px solid #d9ddf3;background:#fff}\n.hd .call{width:34px;height:34px;border-radius:50%;background:#070d43;color:#fff;text-align:center;line-height:34px;font-size:16px}\n.note{color:#1f2a7a;font-size:16.5px;font-weight:700;line-height:1.4;padding:13px 0;border-bottom:1px solid #eef0f6;overflow-wrap:anywhere}\n.ttl{font-size:19px;font-weight:700;margin:16px 0 2px}\n.sub{color:#6b7090;font-size:13px}\n.tabs{overflow:hidden;white-space:nowrap;margin:12px 0}\n.pkg-tab-btn{display:inline-block;border:1px solid #e1e4f0;background:#fff;color:#5b6285;border-radius:99px;padding:6px 12px;margin-right:5px;font-size:12.5px;font-weight:700}\n.pkg-tab-btn.on{background:#4c6ef5;border-color:#4c6ef5;color:#fff}\n.grid{display:grid;grid-template-columns:1fr;grid-gap:12px}\n.t{position:relative;background:#fff;border:1px solid #e9ebf3;border-radius:16px;padding:14px 16px;box-shadow:0 4px 14px -8px rgba(7,13,67,.18)}\n.t.pop{border-color:#f5900b;box-shadow:0 0 0 1px #f5900b,0 4px 14px -8px rgba(7,13,67,.18)}\n.t.pop .top{padding-right:96px}\n.t .top{padding-bottom:12px;border-bottom:1px solid #eef0f6}\n.t .tag{background:#fff1e3;color:#e46f0a;font-size:12px;font-weight:700;padding:4px 10px;border-radius:8px}\n.t .hot{position:absolute;top:-1px;right:-1px;background:#f5900b;color:#fff;font-size:10.5px;font-weight:700;letter-spacing:.02em;padding:3px 11px;border-radius:0 16px 0 12px;line-height:1.4}\n.t .bot{display:flex;align-items:center;justify-content:space-between;padding-top:12px}\n.t .pr{font-size:26px;font-weight:700;line-height:1.15}\n.t .du{color:#6b7090;font-size:12.5px}\n.t .buy{background:#4c6ef5;color:#fff;font-weight:700;font-size:13.5px;padding:9px 18px;border-radius:10px;white-space:nowrap}\n.smp{color:#9aa0bd;font-size:11px;text-align:center;margin-top:8px}\n.sec{margin-top:18px}\n.acc{display:block;background:#fff;border:1px solid #e9ebf3;border-radius:14px;margin-bottom:8px;box-shadow:0 4px 14px -10px rgba(7,13,67,.18)}\n.acc>summary{padding:12px 14px;font-size:14.5px;font-weight:700;cursor:pointer;list-style:none}\n.acc>summary::-webkit-details-marker{display:none}\n.acc>summary:after{content:\"+\";float:right;color:#4c6ef5;font-weight:700}\n.acc[open]>summary:after{content:\"\\2013\"}\n.acc .bd{padding:0 14px 14px}\n.help{background:#070d43;color:#fff;border-radius:12px;padding:12px 14px;font-size:13px}\n.help a{float:right;font-weight:700;font-size:16px}\n.ft{text-align:center;color:#8a8fab;font-size:12px;padding:16px 0 24px}";
 
   var fontsLoaded = false;
   function loadFonts() {
@@ -116,14 +117,15 @@
 
   var SAMPLE_PLANS = [
     { name: 'Quick Surf', price: 'KSh 10', dur: '2 Hrs Unlimited' },
+    { name: 'Half day pass', price: 'KSh 20', dur: '6 Hrs Unlimited' },
     { name: 'Full day pass', price: 'KSh 30', dur: '12 Hrs Unlimited', pop: true },
     { name: 'Weekly', price: 'KSh 200', dur: '7 Days Unlimited' }
   ];
 
   function build(shadow) {
     var style = el('style'); style.textContent = CSS; shadow.appendChild(style);
-    var frame = el('div', 'frame'), scr = el('div', 'scr');
-    frame.appendChild(scr); shadow.appendChild(frame);
+    var fit = el('div', 'fit'), frame = el('div', 'frame'), scr = el('div', 'scr');
+    frame.appendChild(scr); fit.appendChild(frame); shadow.appendChild(fit);
 
     var hd = el('header', 'hd'), hw = el('div', 'w');
     var img = el('img'); img.src = LOGO; img.alt = 'Lipa10WIFI';
@@ -165,7 +167,7 @@
     var ft = el('div', 'ft', '© 2026 Lipa10WIFI · Powered by JASIRI NET');
     scr.appendChild(ft);
 
-    return { frame: frame, scr: scr, note: note, noteW: noteW, call: call, helpA: helpA, faqList: faqList };
+    return { fit: fit, frame: frame, scr: scr, note: note, noteW: noteW, call: call, helpA: helpA, faqList: faqList };
   }
 
   function mount(host, opts) {
@@ -174,13 +176,32 @@
     loadFonts();
     var shadow = host.attachShadow ? host.attachShadow({ mode: 'open' }) : host;
     var ui = build(shadow);
-    var openFaq = {};
+    var openFaq = {}, size = { w: 0, h: 0 };
+
+    /* Shrink the device to the width it is given (never enlarge). */
+    function fit() {
+      var avail = host.clientWidth || size.w;
+      var k = Math.min(1, avail / size.w);
+      ui.frame.style.transform = k < 1 ? 'scale(' + k + ')' : '';
+      ui.fit.style.width = Math.floor(size.w * k) + 'px';
+      ui.fit.style.height = Math.ceil(size.h * k) + 'px';
+    }
 
     function setWidth(w) {
-      w = Math.max(320, Math.min(430, parseInt(w, 10) || 390));
-      ui.frame.style.width = (w + 20) + 'px';
-      ui.frame.className = 'frame' + (w <= 360 ? ' sm' : '');
+      w = Math.max(320, Math.min(1440, parseInt(w, 10) || 390));
+      // The page's own breakpoints: up to 360 small phone, 900+ laptop layout.
+      var lap = w >= 900, tab = !lap && w >= 600;
+      var bezel = lap ? 28 : tab ? 36 : 20, base = lap ? 18 : 0;
+      var screenH = lap ? Math.round(w * 10 / 16) : tab ? Math.round(w * 4 / 3) : 680;
+      size.w = w + bezel; size.h = screenH + bezel + base;
+      ui.frame.style.width = size.w + 'px';
+      ui.scr.style.height = screenH + 'px';
+      ui.frame.className = 'frame' + (lap ? ' lap' : tab ? ' tab' : '') + (w <= 360 ? ' sm' : '');
+      fit();
     }
+
+    if (typeof ResizeObserver !== 'undefined') new ResizeObserver(fit).observe(host);
+    else window.addEventListener('resize', fit);
 
     function update(content) {
       var r = check(content);

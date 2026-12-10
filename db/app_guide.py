@@ -146,7 +146,7 @@ GUIDES = [
      "steps": ["Go to Hotspot → Portal Content.",
                "Type the announcement to show the bar under the logo, or clear it to hide the bar (300 characters at most; the preview shows how it looks).",
                "Change the phone number, or add, edit, reorder or remove questions. An empty phone or FAQ keeps the page's built-in one.",
-               "The phone on the right shows the login page as you type, with hints under each box (Small phone shows a narrow screen).",
+               "The phone on the right shows the login page as you type, with hints under each box (the phone and laptop icons switch between a phone and a laptop screen).",
                "Click Save and send to the router. The line below says whether the router took it; if not, the router's own check picks it up within 10 minutes.",
                "The plans on the page come from the billing system, not from here."]},
     {"id": "site_status", "title": "Check which sites are up or down",

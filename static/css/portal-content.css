@@ -15,7 +15,8 @@
 .portal-side-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
 .portal-side-head h3 { font-family: 'Space Grotesk', sans-serif; font-size: 16px; margin: 0; color: var(--text); }
 .portal-widths { display: flex; gap: 4px; }
-.portal-widths .btn-secondary { padding: 5px 10px; font-size: 13px; }
+.portal-widths .btn-secondary { display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 30px; padding: 0; }
+.portal-widths svg { display: block; }
 .portal-widths [aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
 @media (max-width: 1240px) {
     .portal-layout { grid-template-columns: minmax(0, 1fr); }
