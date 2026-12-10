@@ -1,5 +1,5 @@
 """Alert sending window — the one global setting that decides WHEN site
-alerts may be sent (migration 0018). Edited in Alerts > SMS Templates.
+alerts may be sent (migration 0018). Edited in System > Configs > SMS Templates.
 
 Times are East Africa Time wall-clock, same as per-site quiet hours. A
 window that runs past midnight (22:00 to 06:00) works; start == end is

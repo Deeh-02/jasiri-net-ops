@@ -81,7 +81,7 @@ someone else's message the moment it appears would defeat that. (PHASES.md 4.8's
 would let a CCR reboot be told apart from a real outage, still needs a
 router-side startup script and isn't built.)
 
-QUIET HOURS, the global SEND WINDOW (db/alert_settings.py, Alerts > SMS
+QUIET HOURS, the global SEND WINDOW (db/alert_settings.py, Configs > SMS
 Templates) and ACKNOWLEDGEMENT all suppress SENDING, never the episode
 itself — site_status_log and the Status page are unaffected either way.
 A reminder that came due while muted goes out once when the mute lifts, and

@@ -1,4 +1,4 @@
-"""Editable alert message text (Alerts > SMS Templates in the app).
+"""Editable alert message text (System > Configs > SMS Templates in the app).
 
 Each alert kind has a DEFAULT here in code; a row in alert_message_templates
 (migration 0016) overrides it, and deleting that row ("Reset to default")

@@ -1,5 +1,5 @@
 """Hotspot subscriber messages: automatic SMS to hotspot customers (owner's
-call 2026-12-07). Set up under Alerts > SMS Templates > Hotspot subscribers,
+call 2026-12-07). Set up under System > Configs > SMS Templates > Hotspot subscribers,
 logged under Reports > SMS Status > Hotspot subscribers. Migration 0051.
 
   activated  a pass was bought: which pass and until when. M-Pesa and the

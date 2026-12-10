@@ -7,7 +7,7 @@ moment shouldn't page anyone), then at 15 min, 30 min, 1 h, 3 h, 6 h and
 someone acknowledges it, no more reminders at all, the twice-a-day ones
 included (owner's call 2026-12-07; before that the 08:00/16:00 ones kept
 going). A "signal back" message closes it. Same recipients, channels, sending window and
-editable wording (Alerts > SMS Templates) as the site alerts.
+editable wording (System > Configs > SMS Templates) as the site alerts.
 
 One cut, one alert: when 3 or more ONUs on the same PON port go LOS within
 2 minutes of each other, that's almost certainly one fibre cut, so the port

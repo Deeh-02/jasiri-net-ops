@@ -1,6 +1,6 @@
 import { can, authHeaders, showMessage, showView, registerRoute } from "./common.js";
 
-// Portal Content (#/portal-content): the Lipa10WIFI login page's announcement
+// System > Configs > Splash Page (#/portal-content): the Lipa10WIFI login page's announcement
 // bar, phone number and FAQ (routers/portal.py, db/portal_content.py), with a
 // live phone preview beside the form. The preview is portal-preview.js, used
 // as delivered (never edited; it's regenerated when the login page changes;
@@ -206,7 +206,7 @@ async function load() {
     try {
         fill(await api("/portal/content"));
     } catch (err) {
-        showMessage("portal-msg", `Couldn't load the portal content: ${err.message}`, true);
+        showMessage("portal-msg", `Couldn't load the splash page: ${err.message}`, true);
     } finally {
         state.loading = false;
     }

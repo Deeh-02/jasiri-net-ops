@@ -73,7 +73,7 @@ const ROUTE_PERMISSION_MAP = {
     dashboard: ["batteries", "view"],
     // Hotspot Logins (the CCR2004's PPPoE logins): passwords, so its own switch.
     "hotspot-logins": ["sites", "manage_pppoe"],
-    // Portal Content: what the Lipa10WIFI login page shows every customer.
+    // Configs > Splash Page: what the Lipa10WIFI login page shows every customer.
     "portal-content": ["sites", "edit_portal"],
     users: ["users", "view"],
     roles: ["roles", "view"],
@@ -119,7 +119,7 @@ const ROUTE_PERMISSION_MAP = {
     // Alerts group. "notifications" has no entry on purpose — it's the
     // user's own inbox, same as the bell, so everyone logged in gets it
     // (which also keeps the Alerts group itself always visible).
-    "alert-templates": ["sites", "edit_alert_messages"],
+    "alert-templates": ["sites", "edit_alert_messages"],      // Configs > SMS Templates
     customers: ["sites", "send_broadcasts"],
     broadcast: ["sites", "send_broadcasts"],
     // The CCR2116 page: customer names and expiry, so its own switch rather
@@ -141,7 +141,7 @@ const ROUTE_PERMISSION_MAP = {
     "activity-overview": ["activity_log", "view_overview"],
     // Admin only: no role can be given this (the Roles page doesn't offer it and
     // the server uses require_admin), so only the built-in admin ever passes can().
-    "activity-manage": ["activity_log", "manage"],
+    "activity-manage": ["activity_log", "manage"],            // Configs > Activity Types
     // Finance (Phase 7): every page is behind one switch, Roles > Finance.
     // Adding and changing expenses is a tick inside it (finance:manage_expenses),
     // checked by the server and by the Expenses page's own buttons.
@@ -152,7 +152,13 @@ const ROUTE_PERMISSION_MAP = {
     "finance-assets": ["finance", "view"],
 };
 
-function isRouteAllowed(name) {
+// System > Configs: one menu item, one tab per settings screen. Each tab keeps
+// its own permission; Configs shows when any of them is allowed and opens the
+// first one that is (static/js/configs.js).
+export const CONFIG_TABS = ["portal-content", "alert-templates", "activity-manage"];
+
+export function isRouteAllowed(name) {
+    if (name === "configs") return CONFIG_TABS.some(isRouteAllowed);
     const mapping = ROUTE_PERMISSION_MAP[name];
     return mapping ? can(mapping[0], mapping[1]) : true;
 }
@@ -186,8 +192,7 @@ function applyPermissionVisibility() {
             const masterAllowed = groupMapping ? can(groupMapping[0], groupMapping[1]) : true;
             let anyAllowed = false;
             subLinks.forEach(link => {
-                const mapping = ROUTE_PERMISSION_MAP[link.dataset.view];
-                const allowed = masterAllowed && (mapping ? can(mapping[0], mapping[1]) : true);
+                const allowed = masterAllowed && isRouteAllowed(link.dataset.view);
                 link.hidden = !allowed;
                 if (allowed) {
                     anyAllowed = true;
@@ -485,20 +490,21 @@ function parseRoute(hash) {
 // opens it so the current page is always visible.
 const NAV_GROUP_ROUTES = {
     ops: ["home", "dashboard"],
-    hotspot: ["status", "hotspot-logins", "portal-content", "trends", "areas", "site-detail", "manage-sites", "packages"],
+    hotspot: ["status", "hotspot-logins", "trends", "areas", "site-detail", "manage-sites", "packages"],
     network: ["network", "olt", "network-health"],
-    system: ["users", "roles"],
+    system: ["users", "roles", "configs", ...CONFIG_TABS],
     inventory: ["inventory", "stock", "inventory-log", "inventory-manage"],
-    alerts: ["notifications", "alert-templates", "customers", "broadcast"],
+    alerts: ["notifications", "customers", "broadcast"],
     reports: ["inventory-reports", "sms-status", "revenue", "revenue-overview"],
-    activity: ["activity-overview", "activity-reports", "activity-submit", "activity-manage"],
+    activity: ["activity-overview", "activity-reports", "activity-submit"],
     finance: ["finance-overview", "finance-income", "finance-expenses", "finance-performance", "finance-assets"],
 };
 
 // Pages reached from inside another page light up that page's sidebar row:
 // one site, Manage sites and Packages all open from Hotspot Status.
 const NAV_ACTIVE_ALIAS = { "site-detail": "status", "manage-sites": "status", packages: "status",
-                           "revenue-overview": "revenue" };
+                           "revenue-overview": "revenue",
+                           ...Object.fromEntries(CONFIG_TABS.map(name => [name, "configs"])) };
 
 function setActiveNav(name) {
     const row = NAV_ACTIVE_ALIAS[name] || name;

@@ -206,7 +206,7 @@ async def ingest(request: Request, background_tasks: BackgroundTasks):
     # Hotspot Logins' expiry dates: switches off logins whose date passed.
     # At most once a minute, only once the CCR2004 is set up; never raises.
     background_tasks.add_task(ppp_logins.expire_if_due)
-    # Hotspot subscriber messages (Alerts > SMS Templates > Hotspot
+    # Hotspot subscriber messages (System > Configs > SMS Templates > Hotspot
     # subscribers): at most once a minute, one run at a time; never raises,
     # and does nothing while every message is switched off.
     background_tasks.add_task(subscriber_messages.run_if_due)
@@ -268,7 +268,7 @@ class AlertTemplateUpdate(BaseModel):
     body: str
 
 
-# Alerts > SMS Templates. Its own permission (Roles > Sites > Site Status >
+# System > Configs > SMS Templates. Its own permission (Roles > Sites > Site Status >
 # "Edit Alert Messages"), separate from receive_alerts: being paged about an
 # outage and deciding what every page says are different jobs.
 def require_template_access(current_user: dict = Depends(get_current_user)):
@@ -301,7 +301,7 @@ def reset_alert_template(kind: str, current_user: dict = Depends(require_templat
     return {"ok": True}
 
 
-# ---- Hotspot subscriber messages (Alerts > SMS Templates > Hotspot subscribers) ----
+# ---- Hotspot subscriber messages (System > Configs > SMS Templates > Hotspot subscribers) ----
 # The same gate as the site alert wording: the page they're edited on.
 
 class SubscriberMessageUpdate(BaseModel):

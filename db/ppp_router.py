@@ -1,6 +1,6 @@
 """The CCR2004's PPPoE logins, through RouterOS's REST API (Hotspot Logins >
 PPPoE logins; owner's call 2026-12-04, leaving FreeISPRadius), and the one
-file the Lipa10WIFI login page reads from Ops (Hotspot > Portal Content).
+file the Lipa10WIFI login page reads from Ops (System > Configs > Splash Page).
 
 PPPoE and that one file ONLY. RouterOS can't limit a login to /ppp (a write
 login can change anything on the router), so this module is the limit: every
@@ -49,7 +49,7 @@ ALLOWED = (
     ("PUT", re.compile(r"file")),
     ("PATCH", re.compile(rf"file/{_FILE_ID}")),
 )
-# The login page's content file (Hotspot > Portal Content). The only file Ops
+# The login page's content file (System > Configs > Splash Page). The only file Ops
 # touches.
 PORTAL_FILE = "hotspot-new/content.json"
 # The secret fields Ops may set. Anything else (routes, local-address, ...)

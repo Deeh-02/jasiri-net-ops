@@ -104,7 +104,7 @@ const PERM_SECTIONS = [
                     // the recipient list at all. No revenue ever appears in
                     // an alert body regardless of this flag (PHASES.md 4.4).
                     { label: "Receive Alerts", action: "receive_alerts" },
-                    // Alerts > SMS Templates — changes the wording every
+                    // System > Configs > SMS Templates — changes the wording every
                     // recipient above gets, on every channel.
                     { label: "Edit Alert Messages", action: "edit_alert_messages" },
                     // Alerts > Customers / Broadcast — import the PPPoE customer
@@ -120,10 +120,10 @@ const PERM_SECTIONS = [
                 toggleAction: "manage_pppoe",
                 actions: [],
             },
-            // Hotspot > Portal Content: the Lipa10WIFI login page's
+            // System > Configs > Splash Page: the Lipa10WIFI login page's
             // announcement, phone number and FAQ, seen by every customer.
             {
-                id: "sites_edit_portal", key: "sites", label: "Edit Portal Content (Lipa10WIFI login page)",
+                id: "sites_edit_portal", key: "sites", label: "Edit Splash Page (Lipa10WIFI login page)",
                 toggleAction: "edit_portal",
                 actions: [],
             },

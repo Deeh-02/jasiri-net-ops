@@ -4,7 +4,7 @@ GET /portal/content.json is public on purpose: the router's content-sync
 script fetches it with no token, and everything in it is shown on the
 public login page anyway. Customers' phones never call it.
 
-The editor needs Roles > Sites > Edit Portal Content (sites:edit_portal;
+The editor needs Roles > Sites > Edit Splash Page (sites:edit_portal;
 the built-in admin always has it).
 """
 import logging
@@ -38,7 +38,7 @@ def content_file():
 
 def require_portal_editor(current_user: dict = Depends(get_current_user)):
     if not user_has_permission(current_user, "sites", "edit_portal"):
-        raise HTTPException(status_code=403, detail="You don't have permission to edit the portal content")
+        raise HTTPException(status_code=403, detail="You don't have permission to edit the splash page")
     return current_user
 
 

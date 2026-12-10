@@ -1,4 +1,4 @@
-"""Portal content (Hotspot > Portal Content): the Lipa10WIFI login page's
+"""Portal content (System > Configs > Splash Page): the Lipa10WIFI login page's
 phone number, announcement bar and FAQ (migration 0053).
 
 The page gets them from one file on the CCR2004, hotspot-new/content.json.

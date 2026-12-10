@@ -1,4 +1,4 @@
-// Alerts > SMS Templates > Hotspot subscribers: the automatic SMS to hotspot
+// System > Configs > SMS Templates > Hotspot subscribers: the automatic SMS to hotspot
 // customers (db/subscriber_messages.py). Each message is a card: a switch
 // that saves at once (asking first when it switches ON), its own setting,
 // the packages it goes to, the wording, and a test send.

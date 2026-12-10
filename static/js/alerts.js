@@ -34,7 +34,7 @@ async function loadNotificationsPage() {
     `).join("");
 }
 
-// ---- Alerts > SMS Templates ----
+// ---- System > Configs > SMS Templates ----
 
 // Sentences that get slotted into another message rather than sent alone.
 const FRAGMENT_OF = { battery_recommended: "still_down", battery_none: "still_down" };
@@ -136,7 +136,7 @@ async function resetTemplate(kind) {
     showMessage(`template-msg-${kind}`, "Back to default", false);
 }
 
-// ---- Alerts > SMS Templates: the sending window ----
+// ---- System > Configs > SMS Templates: the sending window ----
 
 function syncWindowInputs() {
     const on = document.getElementById("alert-window-enabled").checked;

@@ -1,6 +1,13 @@
     <section class="view" id="view-alert-templates" hidden>
         <div class="page-header-row">
-            <h1 class="page-title">SMS Templates</h1>
+            <h1 class="page-title">Configs <span>SMS Templates</span></h1>
+        </div>
+        <!-- System > Configs: one tab per settings screen (static/js/configs.js
+             hides the ones this login can't open). -->
+        <div class="configs-tabs tabs" role="tablist">
+            <button type="button" class="tab" role="tab" aria-selected="false" data-config-tab="portal-content">Splash Page</button>
+            <button type="button" class="tab is-active" role="tab" aria-selected="true" data-config-tab="alert-templates">SMS Templates</button>
+            <button type="button" class="tab" role="tab" aria-selected="false" data-config-tab="activity-manage">Activity Types</button>
         </div>
 
         <!-- Site alerts go to the team; Hotspot subscribers to customers. -->

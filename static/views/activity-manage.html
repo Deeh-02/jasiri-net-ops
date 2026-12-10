@@ -1,7 +1,14 @@
     <section class="view" id="view-activity-manage" hidden>
         <div class="page-header-row">
-            <h1 class="page-title">Manage Activity <span>Types</span></h1>
+            <h1 class="page-title">Configs <span>Activity Types</span></h1>
             <button type="button" class="btn-add-site" id="act-m-add-category">+ Add category</button>
+        </div>
+        <!-- System > Configs: one tab per settings screen (static/js/configs.js
+             hides the ones this login can't open). -->
+        <div class="configs-tabs tabs" role="tablist">
+            <button type="button" class="tab" role="tab" aria-selected="false" data-config-tab="portal-content">Splash Page</button>
+            <button type="button" class="tab" role="tab" aria-selected="false" data-config-tab="alert-templates">SMS Templates</button>
+            <button type="button" class="tab is-active" role="tab" aria-selected="true" data-config-tab="activity-manage">Activity Types</button>
         </div>
         <p class="act-intro">The categories and activity types technicians pick from, and the extra questions each type asks. Nothing is deleted: a deactivated type leaves the Submit form but old reports keep it.</p>
         <p class="act-error" id="act-manage-error" role="alert" hidden></p>

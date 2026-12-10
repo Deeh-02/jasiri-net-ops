@@ -44,7 +44,7 @@ export async function loadSubscriberLog() {
             data-status="${esc(s)}" aria-pressed="${chosen === s}" title="Show only ${esc(STATUS_LABEL[s] || s)}">
             <strong>${n}</strong> ${esc(STATUS_LABEL[s] || s)}</button>`).join("");
     if (!data.rows.length) {
-        rows.innerHTML = stateRow(8, "empty", "Messages are switched on under Alerts → SMS Templates → Hotspot subscribers.", "Nothing sent in this period");
+        rows.innerHTML = stateRow(8, "empty", "Messages are switched on under System → Configs → SMS Templates → Hotspot subscribers.", "Nothing sent in this period");
         return;
     }
     rows.innerHTML = data.rows.map(r => `
