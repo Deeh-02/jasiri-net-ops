@@ -156,6 +156,10 @@ const ROUTE_PERMISSION_MAP = {
 // its own permission; Configs shows when any of them is allowed and opens the
 // first one that is (static/js/configs.js).
 export const CONFIG_TABS = ["portal-content", "alert-templates", "activity-manage"];
+// Their names, for Ctrl+K: the sidebar only has "Configs", so each tab is
+// listed here to stay searchable by its own name.
+const CONFIG_TAB_LABELS = { "portal-content": "Splash Page", "alert-templates": "SMS Templates",
+                            "activity-manage": "Activity Types" };
 
 export function isRouteAllowed(name) {
     if (name === "configs") return CONFIG_TABS.some(isRouteAllowed);
@@ -776,7 +780,12 @@ function getSectionItems() {
             type: "section",
             label: el.dataset.label || el.textContent.trim(),
             action: () => el.click(),
-        }));
+        }))
+        .concat(CONFIG_TABS.filter(isRouteAllowed).map(name => ({
+            type: "section",
+            label: CONFIG_TAB_LABELS[name],
+            action: () => navigate(name),
+        })));
 }
 
 function getEntityItems() {

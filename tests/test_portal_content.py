@@ -244,6 +244,19 @@ class Push(unittest.TestCase):
         self.assertFalse(result["ok"])
 
 
+class Editor(unittest.TestCase):
+    def test_faq_comes_back_question_first(self):
+        # Postgres jsonb stores {"q", "a"} as {"a", "q"}; the editor compares
+        # what's typed with what's saved, so the order must not flip.
+        row = ("0769 606 070", ANNOUNCEMENT, [{"a": "Call us.", "q": "How do I reach you?"}],
+               None, None, None, None, None)
+        with mock.patch.object(portal, "db_cursor", fake_db(FakeCursor(row))), \
+                mock.patch.object(router, "configured", return_value=True):
+            data = portal.for_editor()
+        self.assertEqual(data["faq"], [{"q": "How do I reach you?", "a": "Call us."}])
+        self.assertEqual([list(item) for item in data["faq"]], [["q", "a"]])
+
+
 class Routes(unittest.TestCase):
     def setUp(self):
         import main

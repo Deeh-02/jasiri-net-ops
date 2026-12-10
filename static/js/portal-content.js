@@ -79,7 +79,11 @@ function fileBytes(content) {
 function sameAsSaved(content) {
     const saved = state.saved;
     if (!saved) return true;
-    return JSON.stringify(content) === JSON.stringify({ phone: saved.phone, announcement: saved.announcement, faq: saved.faq });
+    // Field by field, not as JSON text: the saved FAQ can come back with its
+    // keys in another order (jsonb sorts them), which isn't a change.
+    return content.phone === saved.phone && content.announcement === saved.announcement
+        && content.faq.length === saved.faq.length
+        && content.faq.every((item, i) => item.q === saved.faq[i].q && item.a === saved.faq[i].a);
 }
 
 // ---- Drawing ----

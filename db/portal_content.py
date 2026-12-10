@@ -140,7 +140,9 @@ def for_editor():
     return {
         "phone": row["phone"] or "",
         "announcement": row["announcement"] or "",
-        "faq": row["faq"] or [],
+        # jsonb stores each item as {"a", "q"} (it sorts keys); send them back
+        # question first, the order the editor builds them in.
+        "faq": [{"q": item["q"], "a": item["a"]} for item in row["faq"] or []],
         "updated_at": utc_iso(row["updated_at"]) if row["updated_by"] is not None else None,
         "updated_by": name,
         "bytes": len(render(row)),
