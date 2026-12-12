@@ -1,9 +1,11 @@
 // Motion shared by every page (2026-11-14):
 //  1. A highlight that SLIDES to the current item instead of jumping: the
 //     sidebar's current page, the underline of a tab bar, the pressed button
-//     of a Day/Week/Month toggle.
-//  2. Numbers whose digits roll up into place when a page opens, and roll
-//     the changed digits when a live refresh changes them.
+//     of a Day/Week/Month toggle. Since 2026-12-12 it moves on a spring, so
+//     a second tap while it's still moving turns it smoothly mid-way.
+//  2. Numbers whose digits roll up into place the first time a page opens,
+//     and roll the changed digits when they change. Since 2026-12-12 a
+//     figure that hasn't changed stays still on later visits.
 // The blur-in of a page's content is CSS (.view.is-entering, common.css).
 // Everything here is decoration: with animations switched off in Settings
 // (theme.js, data-motion="off") nothing moves, and
@@ -46,13 +48,76 @@ function boxOf(box, item) {
     return { x: r.left - b.left + box.scrollLeft - box.clientLeft, y: r.top - b.top + box.scrollTop - box.clientTop, w: r.width, h: r.height };
 }
 
+// ---- Springs (2026-12-12) ----
+// The highlight moves like a spring instead of on a fixed timer. The
+// difference shows when you tap again while it's still moving: a timer
+// starts a fresh 0.38s curve and the highlight jerks; a spring turns towards
+// the new item from where it is now, keeping its speed.
+// The two settings are Apple's (their value for moving something into
+// place): "response" is roughly how long a move takes in seconds, and
+// "damping" 1 means it arrives without bouncing past the target.
+const SPRING = { damping: 1, response: 0.4 };
+const SPRING_SIDES = ["x", "y", "w", "h"];        // position and size, each its own spring
+const SPRINGS = new WeakMap();      // indicator -> where it is, its speed, where it's heading
+
+function writeBox(el, box) {
+    el.style.transform = `translate(${box.x}px, ${box.y}px)`;
+    el.style.width = `${box.w}px`;
+    el.style.height = `${box.h}px`;
+}
+
+// Put the indicator at `at` straight away, stopping any movement.
+function jumpTo(el, at) {
+    cancelAnimationFrame(SPRINGS.get(el)?.frame);
+    SPRINGS.set(el, { ...at, vx: 0, vy: 0, vw: 0, vh: 0, target: at, frame: 0, last: 0 });
+    writeBox(el, at);
+}
+
+// Send the indicator towards `at`. If it is already moving, it keeps going
+// from where it is at its current speed and simply steers to the new target.
+function springTo(el, at) {
+    const state = SPRINGS.get(el);
+    if (!state) { jumpTo(el, at); return; }        // never drawn yet: nothing to move from
+    state.target = at;
+    if (state.frame) return;                        // already moving: the next frame steers
+    state.last = performance.now();
+    state.frame = requestAnimationFrame(now => stepSpring(el, now));
+}
+
+// One frame of the spring: pull each side towards the target, slowed by damping.
+function stepSpring(el, now) {
+    const state = SPRINGS.get(el);
+    if (!state || !el.isConnected) return;
+    const stiffness = (2 * Math.PI / SPRING.response) ** 2;
+    const friction = 4 * Math.PI * SPRING.damping / SPRING.response;
+    // Worked in small fixed steps so a late frame (a busy phone) can't make
+    // the spring overshoot or fly off; a long pause (hidden tab) is capped.
+    let remaining = Math.min((now - state.last) / 1000, 0.064);
+    state.last = now;
+    while (remaining > 0) {
+        const step = Math.min(remaining, 1 / 240);
+        for (const side of SPRING_SIDES) {
+            const speed = "v" + side;
+            const pull = -stiffness * (state[side] - state.target[side]) - friction * state[speed];
+            state[speed] += pull * step;
+            state[side] += state[speed] * step;
+        }
+        remaining -= step;
+    }
+    const arrived = SPRING_SIDES.every(side =>
+        Math.abs(state[side] - state.target[side]) < 0.1 && Math.abs(state["v" + side]) < 1);
+    if (arrived || reduced()) { jumpTo(el, state.target); return; }
+    writeBox(el, state);
+    state.frame = requestAnimationFrame(next => stepSpring(el, next));
+}
+
 function draw(el, at, animate) {
-    el.style.transition = animate && !reduced() ? "" : "none";
-    el.style.transform = `translate(${at.x}px, ${at.y}px)`;
-    el.style.width = `${at.w}px`;
-    el.style.height = `${at.h}px`;
+    const slide = animate && !reduced();
+    if (slide) springTo(el, at); else jumpTo(el, at);
+    // Only the fade-in is a CSS transition now; when jumping it's instant too.
+    el.style.transition = slide ? "" : "none";
     el.style.opacity = "1";
-    if (!animate) { void el.offsetWidth; el.style.transition = ""; }   // the next move animates again
+    if (!slide) { void el.offsetWidth; el.style.transition = ""; }
 }
 
 // Put the indicator on the current item. It slides when the current item
@@ -171,20 +236,27 @@ export function enteringView(view) {
         host.append(copy);
         const done = () => copy.remove();
         copy.addEventListener("animationend", done, { once: true });
-        setTimeout(done, 600);
-        view.style.setProperty("--enter-delay", "0.2s");
-        enterDelay = 200;
+        setTimeout(done, 400);
+        view.style.setProperty("--enter-delay", "0.12s");
+        enterDelay = 120;
     } else {
         enterDelay = 0;
     }
     ghost = null;
 
-    // Its figures roll in on every visit, including ones still on screen
-    // from last time (the page won't redraw a figure that hasn't changed).
-    view.querySelectorAll(COUNTED).forEach(f => {
-        SHOWN.delete(f);
-        if (f.offsetParent !== null) noticed(f);
-    });
+    // Figures roll in only the first time this page opens in this browser
+    // tab. On later visits a figure that hasn't changed stays still, and one
+    // that has changed rolls just its changed digits. (Until 2026-12-12 they
+    // rolled in on every visit; Apple's guidelines advise against motion on
+    // things people do many times a day.)
+    view._firstVisit = !OPENED.has(view);
+    OPENED.add(view);
+    if (view._firstVisit) {
+        view.querySelectorAll(COUNTED).forEach(f => {
+            SHOWN.delete(f);
+            if (f.offsetParent !== null) noticed(f);
+        });
+    }
 
     adopt(view);
     const bar = view.querySelector(":scope > .tabs");
@@ -206,6 +278,7 @@ const COUNTED = ".stat-value, .home-kpi-value, .home-figure > b, .rev-card-value
 let enterDelay = 0;               // ms the new page waits for the old one to blur away
 const NUMBER = /^(\D*?)(\d[\d,]*)(\.\d+)?(\D*)$/s;
 const SHOWN = new WeakMap();       // element -> the text the page last gave it
+const OPENED = new WeakSet();      // pages already opened once in this browser tab
 const ROLLING = new WeakMap();     // element -> the digit animations of its roll
 
 function parse(text) {
@@ -262,7 +335,7 @@ function roll(el, final, fromValue, wait = 0) {
     ownWrite(el);
     const written = el.textContent;                    // the same as `final`
 
-    const length = wait ? 900 : 600, stagger = Math.min(70, 420 / Math.max(1, moving.length));
+    const length = wait ? 700 : 600, stagger = Math.min(40, 240 / Math.max(1, moving.length))   // was 70ms / 420ms in all (2026-12-12);
     const from = down ? "-105%" : "105%";
     const animations = moving.map((d, i) => d.animate(
         [{ transform: `translateY(${from})`, opacity: 0 }, { transform: "none", opacity: 1 }],
@@ -296,8 +369,9 @@ function noticed(el) {
     SHOWN.set(el, text);
     const view = el.closest(".view");
     if (before === undefined) {
-        // First time on screen: count up from zero, but only while its page is opening.
-        if (view?.classList.contains("is-entering")) roll(el, text, 0, enterDelay + 150);
+        // First time on screen: roll in, but only while its page is opening
+        // for the first time in this tab (see enteringView).
+        if (view?.classList.contains("is-entering") && view._firstVisit) roll(el, text, 0, enterDelay + 100);
         return;
     }
     const old = parse(before);

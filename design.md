@@ -54,7 +54,10 @@ this same four-color vocabulary via `.status-pill` modifier classes).
 
 ## Typography
 
-Three families, loaded once via a Google Fonts `@import` in `common.css`:
+Three families, loaded once via Google Fonts `<link>` tags (with
+`preconnect`) in `index.html`, before `common.css`. Until 2026-12-12 this was
+an `@import` at the top of `common.css`, which the browser only finds after
+that file has downloaded, so the fonts arrived late:
 
 - **Space Grotesk** (500/700 weight) — headings, page titles, stat values,
   primary buttons, brand name. The "important/structural" font.
@@ -181,6 +184,19 @@ what is truly its own.
   refresh changes them; income bars and progress bars grow in. All of it is
   off when animations are switched off in Settings, and without the script
   every item keeps its own highlight.
+- **Motion tuned to Apple's guidelines (2026-12-12, owner's call):** same
+  look, less waiting. A page change now settles in about 0.6s instead of
+  ~1.5s (blur 10px instead of 18px, 6px on phones; blocks blur in over 0.4s,
+  30ms apart; table rows 0.35s, 18ms apart; the old page clears in 0.16s).
+  Figures roll in only the first time a page opens in a browser tab; on
+  later visits an unchanged figure stays still and a changed one rolls just
+  its changed digits (first roll 0.7s, refresh rolls 0.6s, digits at most 40ms apart). The sliding
+  highlight moves on a spring (`SPRING` in `motion.js`: damping 1,
+  response 0.4s, Apple's values for moving something into place) instead
+  of a 0.38s CSS transition, so tapping a second item mid-slide turns it
+  smoothly from where it is. `.slide-indicator` keeps only an opacity
+  transition in CSS; a transform/width/height transition there would fight
+  the spring.
 - **Login page (2026-11-14):** the page is the app's dot grid fading out
   towards the edges (`.login-screen::before`, masked) under a soft green
   light from above. The card (`.login-box`, 400px, 22px corners) sits in

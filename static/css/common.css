@@ -1,4 +1,7 @@
-@import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap');
+/* The three fonts (Space Grotesk, Inter, JetBrains Mono) are loaded by
+   <link> tags in index.html, not an @import here (moved 2026-12-12): an
+   @import is only found after this whole file has downloaded, so the fonts
+   started late and text showed in a fallback font first. */
 
 /* ---- Colours: two themes, one set of names (2026-11-14) ----
    Dark is the default. Light is switched on by data-theme="light" on <html>
@@ -1009,15 +1012,20 @@ button.summary-item:active:not(:disabled) { transform: scale(0.98); }
    --enter-delay waits for the old page to clear; --n is a block's place.
    Not the Dashboard's hover card (.home-tip): it is placed with transform,
    and caught by this in the first seconds on the page it showed at the
-   page's top-left corner instead of by the pointer. */
+   page's top-left corner instead of by the pointer.
+   Shortened 2026-12-12 (owner's call, after reading Apple's motion
+   guidelines: motion on something done many times a day should be brief,
+   and nobody should wait for it). Same look, but a page now settles in
+   about half a second instead of ~1.5s: lighter blur, a shorter blur-in,
+   and blocks 30ms apart instead of 90ms. */
 @keyframes blur-in {
-    from { opacity: 0; transform: translateY(14px); filter: blur(18px); }
-    60% { filter: blur(2px); }
+    from { opacity: 0; transform: translateY(10px); filter: blur(10px); }
+    60% { filter: blur(1px); }
     to { opacity: 1; transform: none; filter: none; }
 }
 @keyframes blur-out {
     from { opacity: 1; filter: none; transform: none; }
-    to { opacity: 0; filter: blur(16px); transform: translateY(-6px) scale(0.99); }
+    to { opacity: 0; filter: blur(10px); transform: translateY(-4px) scale(0.99); }
 }
 @keyframes rise-in {
     from { opacity: 0; transform: translateY(12px); }
@@ -1042,14 +1050,14 @@ button.summary-item:active:not(:disabled) { transform: scale(0.98); }
     right: 0;
     pointer-events: none;
     z-index: 5;
-    animation: blur-out 0.26s ease-in forwards;
+    animation: blur-out 0.16s ease-in forwards;
 }
 
 .view.is-entering > *:not(.modal-overlay):not(.home-tip):not([hidden]),
 .view.is-entering :is(.stat-grid, .rev-cards, .rev-tiles, .summary-strip, .olt-signals, .rev-findings, .rev-rankings, .fleet-kpis, .sr-kpis, .home-kpis, .home-grid, .fin-kpis, .fin-grid) > *,
 .view.is-entering tbody > tr:nth-child(-n+14) {
-    animation: blur-in 0.9s var(--enter-ease) backwards;
-    animation-delay: calc(var(--enter-delay, 0s) + var(--n, 0) * 90ms);
+    animation: blur-in 0.4s var(--enter-ease) backwards;
+    animation-delay: calc(var(--enter-delay, 0s) + var(--n, 0) * 30ms);
 }
 .view.is-entering > :nth-child(2) { --n: 1; }
 .view.is-entering > :nth-child(3) { --n: 2; }
@@ -1067,7 +1075,7 @@ button.summary-item:active:not(:disabled) { transform: scale(0.98); }
 .view.is-entering :is(.stat-grid, .rev-cards, .rev-tiles, .summary-strip, .olt-signals, .rev-findings, .rev-rankings, .fleet-kpis, .sr-kpis, .home-kpis, .home-grid, .fin-kpis, .fin-grid) > :nth-child(n+6) { --n: 7; }
 /* Table rows ripple down quickly: no blur on rows (dozens of blurred rows
    at once would stutter), just a rise and fade. */
-.view.is-entering tbody > tr:nth-child(-n+14) { animation-name: rise-in; animation-duration: 0.6s; animation-delay: calc(var(--enter-delay, 0s) + 0.25s + var(--r, 0) * 40ms); }
+.view.is-entering tbody > tr:nth-child(-n+14) { animation-name: rise-in; animation-duration: 0.35s; animation-delay: calc(var(--enter-delay, 0s) + 0.1s + var(--r, 0) * 18ms); }
 .view.is-entering tbody > tr:nth-child(2) { --r: 1; } .view.is-entering tbody > tr:nth-child(3) { --r: 2; }
 .view.is-entering tbody > tr:nth-child(4) { --r: 3; } .view.is-entering tbody > tr:nth-child(5) { --r: 4; }
 .view.is-entering tbody > tr:nth-child(6) { --r: 5; } .view.is-entering tbody > tr:nth-child(7) { --r: 6; }
@@ -1077,26 +1085,26 @@ button.summary-item:active:not(:disabled) { transform: scale(0.98); }
 /* Bars grow from the baseline one after another, progress bars from the left. */
 .view.is-entering .rev-income-chart .bar {
     transform-box: fill-box; transform-origin: 50% 100%;
-    animation: grow-up 0.8s var(--enter-ease) backwards;
-    animation-delay: calc(var(--enter-delay, 0s) + 0.35s + var(--i, 0) * 45ms);
+    animation: grow-up 0.5s var(--enter-ease) backwards;
+    animation-delay: calc(var(--enter-delay, 0s) + 0.15s + var(--i, 0) * 15ms);
 }
 .view.is-entering .rev-progress-fill {
     transform-origin: 0 50%;
-    animation: grow-right 0.9s var(--enter-ease) backwards;
-    animation-delay: calc(var(--enter-delay, 0s) + 0.4s);
+    animation: grow-right 0.5s var(--enter-ease) backwards;
+    animation-delay: calc(var(--enter-delay, 0s) + 0.2s);
 }
 
 /* Phones: the same blur-in, with a smaller blur radius (the radius is what
    costs a phone's graphics chip, not the number of blocks). Table rows stay
    a plain rise and fade, as on a computer. */
 @keyframes blur-in-phone {
-    from { opacity: 0; transform: translateY(12px); filter: blur(10px); }
+    from { opacity: 0; transform: translateY(8px); filter: blur(6px); }
     60% { filter: blur(1px); }
     to { opacity: 1; transform: none; filter: none; }
 }
 @keyframes blur-out-phone {
     from { opacity: 1; filter: none; }
-    to { opacity: 0; filter: blur(9px); }
+    to { opacity: 0; filter: blur(6px); }
 }
 @media (max-width: 760px) {
     .view.is-entering > *:not(.modal-overlay):not(.home-tip):not([hidden]),
@@ -1132,8 +1140,10 @@ button.summary-item:active:not(:disabled) { transform: scale(0.98); }
     pointer-events: none;
     opacity: 0;
     z-index: 0;
-    transition: transform 0.38s cubic-bezier(0.22, 1, 0.36, 1), width 0.38s cubic-bezier(0.22, 1, 0.36, 1),
-                height 0.38s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease;
+    /* Only the fade is CSS: the movement is a spring in motion.js
+       (2026-12-12). A CSS transition on transform/width/height here would
+       fight the spring's per-frame updates. */
+    transition: opacity 0.2s ease;
 }
 .slide-underline { border-bottom: 2px solid var(--accent); }
 .tabs.has-slider .tab.active, .tabs.has-slider .tab.is-active, .tabs.has-slider .tab[aria-selected="true"] { border-bottom-color: transparent; }

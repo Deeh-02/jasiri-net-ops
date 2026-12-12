@@ -38,6 +38,12 @@
             #app-splash img { width: min(78vw, 360px); height: auto; }
         }
     </style>
+    <!-- Fonts: connect to Google early and request them alongside the app's
+         own CSS, rather than from an @import inside common.css, which the
+         browser only discovers after common.css has fully downloaded. -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
     <link rel="stylesheet" href="/static/css/common.css">
     <link rel="stylesheet" href="/static/css/home.css">
     <link rel="stylesheet" href="/static/css/dashboard.css">
