@@ -428,6 +428,16 @@ what is truly its own.
   `--danger` outlined bubble with a Retry button; a three-dot typing
   indicator shows while waiting. Text is shown as typed (`pre-wrap`), so
   the assistant is told to answer in plain text, not markdown.
+- **Ask, live (2026-12-12):** the panel grows out of the Ask button and
+  shrinks back into it (a clip from the button's pill to the whole panel,
+  0.38s on iOS's sheet curve, 0.24s back; contents fade in after). The answer
+  comes from POST /chat/stream: "Checking site status…" beside the dots while
+  lookups run, then the reply written word by word into its bubble (only for
+  admins and only after a lookup succeeded, when no check can still change
+  it); an answer that had to be checked first arrives whole and is revealed
+  word by word in at most 0.8s. Either way the bubble ends as the server's
+  final text. New text only scrolls the feed if you were at the bottom.
+  Animations off: instant open and close, answers shown at once.
 
 ## Spacing conventions
 

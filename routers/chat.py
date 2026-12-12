@@ -6,6 +6,10 @@ read-only tools in db/assistant_tools.py and nothing else. Since 2026-11-11
 anyone signed in may use it, with only the tools their permissions allow
 (see ACCESS there); revenue stays admin only. Someone with no tools gets 403.
 
+POST /chat/stream (2026-12-12) gives the same answer as it happens, so the
+chat window can show what's being checked and then the reply word by word;
+see chat_stream() at the bottom. POST /chat stays as it was.
+
 The browser sends the whole conversation each time (user and assistant turns
 only). Tool calls and their results exist only inside one request here, are
 never sent to the browser, and are never accepted from it. Nothing is stored.
@@ -29,6 +33,7 @@ Settings (environment, all optional):
 import json
 import logging
 import os
+import queue
 import re
 import threading
 import time
@@ -37,6 +42,7 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from db import assistant_tools, deepseek
@@ -299,14 +305,30 @@ def _succeeded(content):
     return not (isinstance(data, dict) and "error" in data)
 
 
-def run_conversation(messages, current_user, ask_model=deepseek.chat):
+def _can_show_live(checked, current_user):
+    """Whether the next answer may go to the screen while it's being written.
+    Only when none of the checks below could still change it afterwards: a
+    lookup has already succeeded (so the figures check, the app-guide check
+    and the "you didn't try" check can't fire), and the person is an admin
+    (so the staff wording rule can't fire). Otherwise the answer is checked
+    first and sent whole, exactly as POST /chat does."""
+    return bool(checked) and assistant_tools.is_admin(current_user)
+
+
+def run_conversation(messages, current_user, ask_model=deepseek.chat, on_event=None, stream_model=None):
     """The tool loop: ask, run any lookups the model wants, ask again — at
     most CHAT_MAX_TOOL_ROUNDS times. Returns {"reply", "checked"}: the answer
     and the lookups that gave it data (shown under the answer).
 
     Grounding is enforced here: an answer with figures and no successful
     lookup goes back to the model once with NUDGE; if it still has none,
-    the admin gets NO_GUESS instead of numbers from nowhere."""
+    the admin gets NO_GUESS instead of numbers from nowhere.
+
+    on_event (POST /chat/stream only) is told what's happening as it happens:
+    {"type": "checking", "labels": [...]} before lookups run, and, when
+    _can_show_live() allows it, {"type": "delta", "text": ...} pieces of the
+    answer from stream_model, then {"type": "reset"} if the model turned to
+    more lookups after all and the shown text should be cleared."""
     tools = assistant_tools.tools_for(current_user)
     timeout = _setting("CHAT_TIMEOUT_SECONDS", 30)
     question = next((m["content"] for m in reversed(messages) if m.get("role") == "user"), "")
@@ -315,7 +337,17 @@ def run_conversation(messages, current_user, ask_model=deepseek.chat):
     has_sql = any(t["function"]["name"] == "query_data" for t in tools)
     has_guide = any(t["function"]["name"] == "get_how_to" for t in tools)
     for _round in range(_setting("CHAT_MAX_TOOL_ROUNDS", 6) + 1):
-        reply = ask_model(messages, tools=tools or None, timeout_seconds=timeout)
+        if on_event and stream_model and _can_show_live(checked, current_user):
+            shown = []
+
+            def show(piece):
+                shown.append(piece)
+                on_event({"type": "delta", "text": piece})
+            reply = stream_model(messages, show, tools=tools or None, timeout_seconds=timeout)
+            if reply.get("tool_calls") and shown:
+                on_event({"type": "reset"})
+        else:
+            reply = ask_model(messages, tools=tools or None, timeout_seconds=timeout)
         calls = reply.get("tool_calls") or []
         if not calls:
             text = (reply.get("content") or "").strip() or "Sorry, I don't have an answer for that."
@@ -352,6 +384,9 @@ def run_conversation(messages, current_user, ask_model=deepseek.chat):
             break  # a model asking for tools it was never given: don't run anything
         messages.append({"role": "assistant", "content": reply.get("content") or "", "tool_calls": calls})
         called.update((c.get("function") or {}).get("name") for c in calls)
+        if on_event:
+            names = [(c.get("function") or {}).get("name") for c in calls[:MAX_TOOL_CALLS_PER_ROUND]]
+            on_event({"type": "checking", "labels": list(dict.fromkeys(assistant_tools.label_for(n) for n in names))})
         answers = _answer_tool_calls(calls, current_user)
         messages.extend(answers)
         for call, answer in zip(calls, answers):
@@ -388,3 +423,60 @@ def chat(body: ChatRequest, current_user: dict = Depends(require_assistant)):
         status, message = ERRORS.get(e.kind, (502, "The assistant had a problem. Try again."))
         raise HTTPException(status_code=status, detail=message)
     return result
+
+
+# Seconds of silence after which /chat/stream sends {"type": "ping"}, so a
+# proxy between here and the browser doesn't give up on a long lookup.
+STREAM_PING_SECONDS = 15
+
+
+@router.post("/chat/stream")
+def chat_stream(body: ChatRequest, current_user: dict = Depends(require_assistant)):
+    """POST /chat, sent as it happens (2026-12-12): one JSON object per line.
+      {"type": "checking", "labels": [...]}   lookups about to run
+      {"type": "delta", "text": "..."}        the next piece of the answer
+      {"type": "reset"}                       clear the pieces shown so far
+      {"type": "ping"}                        nothing yet, still working
+      {"type": "done", "reply": ..., "checked": [...]}   the final answer, exactly
+                                              what POST /chat would return
+      {"type": "error", "status": ..., "detail": ...}
+    The same checks, limits and permissions as POST /chat; a refused request
+    (too long, too many questions, no tools) still gets a plain HTTP error
+    before anything is streamed. "done" always carries the full checked answer,
+    so the browser shows that at the end whatever pieces came before."""
+    _check_request(body)
+    _check_rate_limit(current_user["id"])
+    messages = build_messages(body, current_user)
+    return StreamingResponse(_stream_events(messages, current_user), media_type="application/x-ndjson",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+def _stream_events(messages, current_user):
+    """Runs the conversation on its own thread and yields its events as lines."""
+    events = queue.Queue()
+
+    def work():
+        try:
+            result = run_conversation(messages, current_user, on_event=events.put,
+                                      stream_model=deepseek.chat_stream)
+            events.put({"type": "done", **result})
+        except deepseek.DeepSeekError as e:
+            log.warning("assistant: DeepSeek call failed (%s) for user=%s", e.kind, current_user.get("id"))
+            status, message = ERRORS.get(e.kind, (502, "The assistant had a problem. Try again."))
+            events.put({"type": "error", "status": status, "detail": message})
+        except Exception:
+            log.exception("assistant: a streamed answer failed (user=%s)", current_user.get("id"))
+            events.put({"type": "error", "status": 500, "detail": "The assistant had a problem. Try again."})
+        finally:
+            events.put(None)
+
+    threading.Thread(target=work, name="chat-stream", daemon=True).start()
+    while True:
+        try:
+            event = events.get(timeout=STREAM_PING_SECONDS)
+        except queue.Empty:
+            yield json.dumps({"type": "ping"}) + "\n"
+            continue
+        if event is None:
+            return
+        yield json.dumps(event) + "\n"

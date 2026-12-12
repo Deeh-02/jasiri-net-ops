@@ -29,6 +29,34 @@ STATEMENT_TIMEOUT_SECONDS = int(os.environ.get("DB_STATEMENT_TIMEOUT_SECONDS") o
 _slots = threading.BoundedSemaphore(MAX_CONNECTIONS)
 _local = threading.local()           # per thread: .held (slots in use), .limit (seconds)
 
+# ---- Reusing connections (2026-12-12) ----
+# Opening a connection to Supabase costs several round trips (TCP, TLS, login)
+# before the first query runs: from Nairobi that is most of a second, and a
+# page that runs ten queries paid it ten times. db_cursor() now hands a
+# finished connection back to a small shelf instead of closing it, and the
+# next db_cursor() on any thread takes it from there.
+#   DB_POOL_IDLE      how many idle connections to keep (default 3). They
+#                     count against Supabase's 15 like any other connection,
+#                     so this stays well under MAX_CONNECTIONS. 0 turns reuse
+#                     off: every db_cursor() connects and closes as before.
+#   DB_POOL_MAX_IDLE_SECONDS  an idle connection older than this is closed
+#                     instead of reused (default 120).
+# A connection is only put back after a clean exit with no transaction left
+# open; after any error it is closed, exactly as before.
+# What reuse can't fix: if the database drops a connection in the seconds
+# between two uses (a Supabase restart, say), the next query on it fails
+# once, like any database hiccup today; that connection is then closed and
+# the following request gets a fresh one.
+POOL_IDLE = max(0, int(os.environ.get("DB_POOL_IDLE") or 3))
+POOL_MAX_IDLE_SECONDS = int(os.environ.get("DB_POOL_MAX_IDLE_SECONDS") or 120)
+# One that has sat longer than this gets a quick SELECT 1 before it's handed
+# out. Not on every reuse: queries for one page arrive within moments of each
+# other, and checking each would cost a round trip of its own.
+POOL_CHECK_AFTER_SECONDS = 10
+_idle = []                           # (connection, time it was put back), newest last
+_limit_set = {}                      # id(connection) -> the statement_timeout (ms) it has now
+_idle_lock = threading.Lock()
+
 
 class DatabaseBusy(Exception):
     """Every connection the app may use is taken, and none came free in time."""
@@ -117,6 +145,7 @@ def get_connection():
     cur.execute(f"SET TIME ZONE 'UTC'; SET statement_timeout = {limit_ms}")
     cur.close()
     conn.autocommit = False
+    _limit_set[id(conn)] = limit_ms   # so a reused connection only re-sets it when it differs
     return conn
 
 @contextmanager
@@ -133,13 +162,108 @@ def db_cursor():
     Holds one of the app's MAX_CONNECTIONS slots while open (DatabaseBusy if
     none comes free within SLOT_WAIT_SECONDS)."""
     with _connection_slot():
-        conn = get_connection()
+        conn = _take_connection()
         cur = conn.cursor()
+        clean_exit = False
         try:
             yield conn, cur
+            clean_exit = True
         finally:
             cur.close()
-            conn.close()
+            if clean_exit:
+                _give_back(conn)
+            else:
+                _close_quietly(conn)
+
+
+def _close_quietly(conn):
+    _limit_set.pop(id(conn), None)
+    try:
+        conn.close()
+    except Exception:
+        pass
+
+
+def _take_connection():
+    """A connection for db_cursor(): a recent idle one if there is one, with
+    its time limit set to what this thread needs now, else a new one."""
+    now = time.monotonic()
+    while True:
+        with _idle_lock:
+            if not _idle:
+                break
+            conn, put_back_at = _idle.pop()
+        idle_for = now - put_back_at
+        if conn.closed or idle_for > POOL_MAX_IDLE_SECONDS:
+            _close_quietly(conn)
+            continue
+        try:
+            if idle_for > POOL_CHECK_AFTER_SECONDS:
+                _check_alive(conn)
+            _set_time_limit(conn)
+            return conn
+        except psycopg2.Error:
+            # Dropped while it sat idle: throw it away and try the next one.
+            log.info("database: an idle connection had gone away; opening another")
+            _close_quietly(conn)
+    return get_connection()
+
+
+def _check_alive(conn):
+    """One tiny query, so a connection the server dropped while it sat idle
+    is found here (and replaced) instead of failing the caller's first query."""
+    conn.autocommit = True
+    cur = conn.cursor()
+    try:
+        cur.execute("SELECT 1")
+    finally:
+        cur.close()
+        conn.autocommit = False
+
+
+def _set_time_limit(conn):
+    """Make a reused connection's statement_timeout match this thread's limit
+    (a long job may have raised it on the connection's last use)."""
+    limit_ms = int(current_time_limit() * 1000)
+    if _limit_set.get(id(conn)) == limit_ms:
+        return
+    conn.autocommit = True
+    cur = conn.cursor()
+    try:
+        cur.execute(f"SET statement_timeout = {limit_ms}")
+    finally:
+        cur.close()
+        conn.autocommit = False
+    _limit_set[id(conn)] = limit_ms
+
+
+def _give_back(conn):
+    """Keep a finished connection for the next db_cursor(), or close it.
+    Anything the caller left uncommitted is rolled back, which is what
+    closing it used to do."""
+    if POOL_IDLE == 0 or conn.closed:
+        _close_quietly(conn)
+        return
+    try:
+        if conn.info.transaction_status != psycopg2.extensions.TRANSACTION_STATUS_IDLE:
+            conn.rollback()
+    except Exception:
+        _close_quietly(conn)
+        return
+    with _idle_lock:
+        if len(_idle) < POOL_IDLE:
+            _idle.append((conn, time.monotonic()))
+            return
+    _close_quietly(conn)
+
+
+def close_idle_connections():
+    """Close every idle connection (for tests, and safe to call any time)."""
+    with _idle_lock:
+        idle = [conn for conn, _ in _idle]
+        _idle.clear()
+    for conn in idle:
+        _close_quietly(conn)
 
 def utc_iso(dt):
     """Serializes a naive (UTC, per the session TIME ZONE set above) datetime

@@ -3,8 +3,16 @@ import { authHeaders, getCurrentUser, registerAppShownHandler, registerLogoutHan
 // The assistant: a floating "Ask" button on every page that opens a chat
 // panel. Shown to anyone the server says has something to ask about
 // (GET /chat/access: their permissions decide which lookups they get, and
-// revenue is admins only); POST /chat checks again. The browser only talks
-// to /chat; the DeepSeek key and address live on the server.
+// revenue is admins only); the server checks again on every question. The
+// browser only talks to /chat/stream; the DeepSeek key and address live on
+// the server.
+//
+// Since 2026-12-12 the answer is read as it arrives (POST /chat/stream, one
+// JSON event per line): the typing bubble says what's being checked, and an
+// answer the server lets through live is written word by word. One that had
+// to be checked first arrives whole and is revealed word by word, quickly, so
+// both read the same way. The panel grows out of the Ask button and shrinks
+// back into it. With animations off in Settings, all of it is instant.
 //
 // The conversation is a plain array of {role, content} (user/assistant turns
 // only), sent in full with each question and mirrored to sessionStorage so a
@@ -17,6 +25,9 @@ const MAX_CHARS = 4000; // matches CHAT_MAX_CHARS
 let history = [];
 let isSending = false;
 let els = null;
+let panelMotion = null;  // the panel's open/close animation while it runs
+
+const motionOff = () => document.documentElement.dataset.motion === "off";
 
 const storageKey = () => `chat-history-${getCurrentUser()?.id ?? "none"}`;
 
@@ -93,6 +104,13 @@ function scrollToNewest() {
     els.feed.scrollTop = els.feed.scrollHeight;
 }
 
+// Whether the newest message is in view. Text arriving only scrolls the feed
+// along if it was, so someone reading further up isn't pulled back down.
+function isAtNewest() {
+    const feed = els.feed;
+    return feed.scrollHeight - feed.scrollTop - feed.clientHeight < 60;
+}
+
 function renderFeed() {
     els.feed.replaceChildren();
     if (!history.length) {
@@ -114,10 +132,64 @@ function showTyping() {
     const typing = document.createElement("div");
     typing.className = "chat-bubble chat-assistant chat-typing";
     typing.setAttribute("aria-label", "The assistant is typing");
-    typing.innerHTML = "<span></span><span></span><span></span>";
+    typing.innerHTML = '<span></span><span></span><span></span><div class="chat-typing-label"></div>';
     els.feed.appendChild(typing);
     scrollToNewest();
     return typing;
+}
+
+// "Checking site status, revenue…" beside the dots while lookups run.
+function showChecking(typing, labels) {
+    const names = (Array.isArray(labels) ? labels : []).filter(l => typeof l === "string" && l);
+    if (names.length) typing.querySelector(".chat-typing-label").textContent = `Checking ${names.join(", ")}…`;
+}
+
+// An answer that arrived whole appears word by word, fast: about a third of
+// a second for a short reply, never more than 0.8s. Its final text is the
+// server's, untouched; only how much of it shows changes.
+function reveal(box, text) {
+    const textNode = box.firstChild;
+    if (motionOff() || !textNode || textNode.nodeType !== Node.TEXT_NODE) return;
+    const words = text.split(/(\s+)/);
+    const checkedLine = box.querySelector(".chat-checked");
+    if (checkedLine) checkedLine.style.visibility = "hidden";
+    const length = Math.min(800, 250 + words.length * 8);
+    const start = performance.now();
+    const step = now => {
+        if (!box.isConnected) return;
+        const progress = Math.min(1, (now - start) / length);
+        const follow = isAtNewest();
+        textNode.data = progress < 1 ? words.slice(0, Math.ceil(words.length * progress)).join("") : text;
+        if (follow) scrollToNewest();
+        if (progress < 1) requestAnimationFrame(step);
+        else if (checkedLine) checkedLine.style.visibility = "";
+    };
+    textNode.data = "";
+    requestAnimationFrame(step);
+}
+
+// Calls onEvent with each JSON line of the /chat/stream reply as it arrives.
+// A browser that can't read a reply in pieces gets every line at the end.
+async function readEvents(res, onEvent) {
+    if (!res.body || !res.body.getReader) {
+        (await res.text()).split("\n").forEach(line => { if (line.trim()) onEvent(JSON.parse(line)); });
+        return;
+    }
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let pending = "";
+    for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        pending += decoder.decode(value, { stream: true });
+        let end;
+        while ((end = pending.indexOf("\n")) >= 0) {
+            const line = pending.slice(0, end).trim();
+            pending = pending.slice(end + 1);
+            if (line) onEvent(JSON.parse(line));
+        }
+    }
+    if (pending.trim()) onEvent(JSON.parse(pending));
 }
 
 function showError(message) {
@@ -147,8 +219,11 @@ async function askAssistant() {
     if (isSending) return;
     setSending(true);
     const typing = showTyping();
+    let live = null;          // the bubble an answer is being written into
+    let liveText = null;      // its text, which grows piece by piece
+    let finished = false;
     try {
-        const res = await fetch("/chat", {
+        const res = await fetch("/chat/stream", {
             method: "POST",
             headers: authHeaders({ "Content-Type": "application/json" }),
             body: JSON.stringify({ messages: trimmedHistory() }),
@@ -158,17 +233,54 @@ async function askAssistant() {
             document.getElementById("logout-btn").click();
             return;
         }
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : "The assistant couldn't answer. Try again.");
-        const checked = Array.isArray(data.checked) ? data.checked.filter(c => typeof c === "string") : [];
-        history.push({ role: "assistant", content: data.reply, checked });
-        saveHistory();
-        typing.remove();
-        els.feed.appendChild(bubble("chat-assistant", data.reply, checked));
-        scrollToNewest();
+        if (!res.ok) {
+            // Refused before anything was streamed (too long, too many questions…).
+            const data = await res.json().catch(() => ({}));
+            throw new Error(typeof data.detail === "string" ? data.detail : "The assistant couldn't answer. Try again.");
+        }
+        await readEvents(res, event => {
+            if (event.type === "checking") {
+                showChecking(typing, event.labels);
+            } else if (event.type === "delta" && typeof event.text === "string") {
+                const follow = isAtNewest();
+                if (!live) {
+                    typing.hidden = true;
+                    live = bubble("chat-assistant", "");
+                    liveText = document.createTextNode("");
+                    live.append(liveText);
+                    els.feed.appendChild(live);
+                }
+                liveText.appendData(event.text);
+                if (follow) scrollToNewest();
+            } else if (event.type === "reset") {
+                // The model went back for more lookups: clear what it had started.
+                live?.remove();
+                live = liveText = null;
+                typing.hidden = false;
+            } else if (event.type === "error") {
+                throw new Error(typeof event.detail === "string" ? event.detail : "The assistant had a problem. Try again.");
+            } else if (event.type === "done") {
+                finished = true;
+                const reply = typeof event.reply === "string" ? event.reply : "";
+                const checked = Array.isArray(event.checked) ? event.checked.filter(c => typeof c === "string") : [];
+                history.push({ role: "assistant", content: reply, checked });
+                saveHistory();
+                const follow = isAtNewest();
+                typing.remove();
+                // Always the server's final, checked text, whatever was shown while it was written.
+                const answer = bubble("chat-assistant", reply, checked);
+                if (live) live.replaceWith(answer);
+                else { els.feed.appendChild(answer); reveal(answer, reply); }
+                live = liveText = null;
+                if (follow) scrollToNewest();
+            }
+        });
+        if (!finished) throw new Error("The assistant stopped before finishing. Try again.");
     } catch (e) {
+        live?.remove();
         typing.remove();
-        showError(e.message === "Failed to fetch" ? "Couldn't reach the server. Check your connection." : e.message);
+        const message = e instanceof SyntaxError ? "The assistant had a problem. Try again." : e.message;
+        showError(message === "Failed to fetch" ? "Couldn't reach the server. Check your connection." : message);
     } finally {
         typing.remove();
         setSending(false);
@@ -195,9 +307,59 @@ function autoGrow() {
 }
 
 function openPanel(isOpen) {
-    els.panel.hidden = !isOpen;
-    els.launcher.hidden = isOpen;
-    if (isOpen) { renderFeed(); els.input.focus(); }
+    // A second click while it's still moving: stop that motion where it is.
+    panelMotion?.cancel();
+    panelMotion = null;
+    [...els.panel.children].forEach(part => part.getAnimations().forEach(a => a.cancel()));
+    if (isOpen) {
+        const button = els.launcher.getBoundingClientRect();
+        els.panel.hidden = false;
+        els.launcher.hidden = true;
+        renderFeed();
+        els.input.focus({ preventScroll: true });
+        animatePanel(button, true);
+        return;
+    }
+    // Where the Ask button will come back, so the panel can shrink into it.
+    els.launcher.style.visibility = "hidden";
+    els.launcher.hidden = false;
+    const button = els.launcher.getBoundingClientRect();
+    els.launcher.hidden = true;
+    els.launcher.style.visibility = "";
+    const closed = () => {
+        els.panel.hidden = true;
+        els.launcher.hidden = false;
+        if (!motionOff()) els.launcher.animate?.([{ opacity: 0, transform: "scale(0.92)" }, { opacity: 1, transform: "none" }],
+            { duration: 180, easing: "ease-out" });
+    };
+    if (!animatePanel(button, false, closed)) closed();
+}
+
+// The panel grows out of the Ask button and shrinks back into it, along the
+// same path both ways: a clip that starts as the button's pill and opens to
+// the whole panel, on iOS's sheet curve. Returns false (nothing animated)
+// with animations off or when the button's place is unknown.
+function animatePanel(button, opening, onDone) {
+    if (motionOff() || !els.panel.animate || !button.width) return false;
+    const box = els.panel.getBoundingClientRect();
+    const pill = `inset(${button.top - box.top}px ${box.right - button.right}px ${box.bottom - button.bottom}px ` +
+        `${button.left - box.left}px round ${button.height / 2}px)`;
+    const whole = `inset(0px 0px 0px 0px round ${getComputedStyle(els.panel).borderTopLeftRadius})`;
+    const frames = [{ clipPath: pill }, { clipPath: whole }];
+    const motion = els.panel.animate(opening ? frames : frames.reverse(), opening
+        ? { duration: 380, easing: "cubic-bezier(0.32, 0.72, 0, 1)" }
+        : { duration: 240, easing: "cubic-bezier(0.4, 0, 0.9, 0.6)" });
+    // The contents fade in once there's room for them, and out first on the way back.
+    [...els.panel.children].forEach(part => part.animate(
+        opening ? [{ opacity: 0 }, { opacity: 1 }] : [{ opacity: 1 }, { opacity: 0 }],
+        opening ? { duration: 200, delay: 90, easing: "ease-out", fill: "backwards" } : { duration: 110, fill: "forwards" }));
+    panelMotion = motion;
+    motion.onfinish = () => {
+        if (panelMotion === motion) panelMotion = null;
+        [...els.panel.children].forEach(part => part.getAnimations().forEach(a => a.cancel()));
+        onDone?.();
+    };
+    return true;
 }
 
 export function initChat() {
